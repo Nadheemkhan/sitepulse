@@ -147,6 +147,35 @@ export async function runFullAudit(
     httpStatus = navResponse?.status() ?? null;
     pageTitle = await page.title().catch(() => '');
 
+    const blockCheck = await page
+      .evaluate((status: number | null) => {
+        const title = (document.title || '').toLowerCase();
+        const bodyText = (document.body?.innerText || '').trim();
+        const bodyLower = bodyText.toLowerCase().slice(0, 4000);
+        const isShortPage = bodyText.length < 3500;
+
+        if (isShortPage && /incapsula incident id|request unsuccessful\.|powered by imperva|error 15\b/i.test(bodyLower)) {
+          return { blocked: true, vendor: 'Imperva / Incapsula WAF (Error 15 / Access Denied)' };
+        }
+        if (isShortPage && (status === 403 || status === 503) && /cf-browser-verification|attention required.*cloudflare|just a moment\.\.\./i.test(`${title} ${bodyLower}`)) {
+          return { blocked: true, vendor: 'Cloudflare security challenge' };
+        }
+        if (isShortPage && (status === 403 || status === 429 || status === 503) && /access denied|pardon our interruption|blocked by.*security|reference #\d+\./i.test(`${title} ${bodyLower}`)) {
+          return { blocked: true, vendor: `WAF / Bot Protection (HTTP ${status})` };
+        }
+        if (status === 403 && isShortPage) {
+          return { blocked: true, vendor: 'HTTP 403 Forbidden' };
+        }
+        return { blocked: false, vendor: '' };
+      }, httpStatus)
+      .catch(() => ({ blocked: false, vendor: '' }));
+
+    if (blockCheck.blocked) {
+      const msg = `Target site blocked automated access via ${blockCheck.vendor}. SitePulse does not bypass WAF/anti-bot protections. Test against a staging/local copy (with ALLOW_PRIVATE_URLS=true), ask the site owner to allowlist your scanner IP, or use in-browser DevTools (axe/WAVE/Lighthouse).`;
+      emit('page-load', 'failed', msg, 15);
+      throw new Error(msg);
+    }
+
     emit('page-load', 'completed', `Loaded "${pageTitle || finalUrl}" (HTTP ${httpStatus ?? 'OK'})`, 15);
 
     // 1. axe-core WCAG 2.2
