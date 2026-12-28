@@ -1,12 +1,23 @@
 import type { AiFixItem, AiRemediationResult, AuditReport, ImpactLevel } from '../types.js';
 import { truncateText } from '../utils/url.js';
 
-const AXE_PLAYBOOK: Record<string, { explanation: string; impact: string; suggestedFix: string; codeSnippet: string }> = {
+interface PlaybookEntry {
+  explanation: string;
+  impact: string;
+  suggestedFix: string;
+  codeSnippet: string;
+  needsReview?: boolean;
+  reviewReason?: string;
+}
+
+const AXE_PLAYBOOK: Record<string, PlaybookEntry> = {
   'image-alt': {
     explanation: 'Images without an alt attribute cannot be described to screen reader users or shown as fallback text when loading fails.',
     impact: 'Blind and low-vision users miss critical visual information; search engines also lose image context.',
     suggestedFix: 'Add concise, descriptive alt text describing the image’s purpose. Use alt="" only for purely decorative graphics.',
-    codeSnippet: `<img src="hero.webp" alt="Team collaborating around a whiteboard in the studio" width="800" height="500" />`,
+    codeSnippet: `<img src="hero.webp" alt="Describe what this image conveys" width="800" height="500" />`,
+    needsReview: true,
+    reviewReason: 'Replace the placeholder alt text based on whether the image conveys meaning or is purely decorative.',
   },
   'color-contrast': {
     explanation: 'Foreground text does not have sufficient luminance contrast against its background (minimum 4.5:1 for normal text, 3:1 for large text).',
@@ -19,18 +30,24 @@ const AXE_PLAYBOOK: Record<string, { explanation: string; impact: string; sugges
     impact: 'Screen readers announce only "edit text" with no context about what the user should enter.',
     suggestedFix: 'Associate a visible <label for="input-id"> element with every form field.',
     codeSnippet: `<label for="email">Work email</label>\n<input id="email" name="email" type="email" autocomplete="email" />`,
+    needsReview: true,
+    reviewReason: 'Confirm the label matches the actual field purpose and preserves your form layout.',
   },
   'link-name': {
     explanation: 'An anchor (<a>) element has no discernible text or accessible label (commonly icon-only links).',
     impact: 'Assistive tech users hear "link" with no destination or purpose.',
-    suggestedFix: 'Add descriptive visible text or an aria-label attribute to icon-only links.',
-    codeSnippet: `<a href="https://github.com/org/repo" aria-label="View project on GitHub">\n  <svg aria-hidden="true">...</svg>\n</a>`,
+    suggestedFix: 'Add descriptive visible text or an aria-label attribute to icon-only links, and hide decorative icons with aria-hidden="true".',
+    codeSnippet: `<a href="https://github.com/org/repo" aria-label="Describe link destination">\n  <svg aria-hidden="true">...</svg>\n</a>`,
+    needsReview: true,
+    reviewReason: 'The correct accessible name depends on the link’s actual destination.',
   },
   'button-name': {
     explanation: 'A <button> element lacks visible text or an accessible label.',
     impact: 'Screen reader and voice-control users cannot tell what action clicking the button triggers.',
-    suggestedFix: 'Provide clear button text or an aria-label describing the action.',
-    codeSnippet: `<button type="button" aria-label="Close navigation menu">\n  <svg aria-hidden="true">...</svg>\n</button>`,
+    suggestedFix: 'Provide clear button text or an aria-label describing the action, and add aria-hidden="true" to decorative icons.',
+    codeSnippet: `<button type="button" aria-label="Describe button action">\n  <svg aria-hidden="true">...</svg>\n</button>`,
+    needsReview: true,
+    reviewReason: 'Replace the placeholder aria-label with the button’s real action (e.g., "Next slide", "Close dialog").',
   },
   'html-has-lang': {
     explanation: 'The <html> root element is missing a valid lang attribute.',
@@ -42,7 +59,7 @@ const AXE_PLAYBOOK: Record<string, { explanation: string; impact: string; sugges
     explanation: 'The page is missing a descriptive <title> element inside <head>.',
     impact: 'Screen readers announce the raw URL first, and browser tabs and search results lose clarity.',
     suggestedFix: 'Add a concise, unique <title> tag that identifies both the page and site.',
-    codeSnippet: `<head>\n  <title>Pricing Plans — Acme Analytics</title>\n</head>`,
+    codeSnippet: `<head>\n  <title>Pricing Plans — Brand Name</title>\n</head>`,
   },
   'landmark-one-main': {
     explanation: 'The document lacks a primary <main> landmark region.',
@@ -91,6 +108,8 @@ function buildDeterministicFixes(report: Omit<AuditReport, 'aiRemediation'>): Ai
         suggestedFix: playbook?.suggestedFix || (v.nodes[0]?.failureSummary || `Review and remediate per axe guidance: ${v.helpUrl}`),
         codeSnippet: playbook?.codeSnippet || v.nodes[0]?.html,
         wcagOrStandard: v.wcagCriteria.join(', ') || 'WCAG 2.2',
+        needsReview: playbook?.needsReview,
+        reviewReason: playbook?.reviewReason,
       });
     }
   }
@@ -109,6 +128,7 @@ function buildDeterministicFixes(report: Omit<AuditReport, 'aiRemediation'>): Ai
           (item.id === 'link_empty' && f.source.includes('link-name'))
       );
       if (dup) continue;
+      const needsReview = ['alt_missing', 'alt_suspicious', 'label_missing', 'button_empty', 'link_empty'].includes(item.id);
       fixes.push({
         id: nextId('wave'),
         category: 'accessibility',
@@ -118,8 +138,10 @@ function buildDeterministicFixes(report: Omit<AuditReport, 'aiRemediation'>): Ai
         selector: item.selectors?.[0],
         explanation: `WAVE flagged ${item.count} occurrence(s) of "${item.description}"${item.details ? `: ${item.details}` : ''}.`,
         impact: 'Degrades assistive technology compatibility and WCAG 2.2 conformance.',
-        suggestedFix: `Inspect the affected elements and update semantic HTML, ARIA attributes, or contrast ratios.`,
+        suggestedFix: 'Inspect the affected elements and update semantic HTML, ARIA attributes, or contrast ratios.',
         wcagOrStandard: item.wcagHint || 'WCAG 2.2',
+        needsReview,
+        reviewReason: needsReview ? 'Verify the correct accessible label or alt text based on the element’s actual purpose.' : undefined,
       });
     }
   }
@@ -138,9 +160,11 @@ function buildDeterministicFixes(report: Omit<AuditReport, 'aiRemediation'>): Ai
             selector: issue.detail || undefined,
             explanation: issue.message,
             impact: 'Causes awkward side-scrolling on smaller screens and degrades mobile UX and Core Web Vitals.',
-            suggestedFix: 'Replace fixed pixel widths with max-width: 100%, use responsive CSS Grid/Flexbox wrapping, and ensure media scales within its container.',
-            codeSnippet: `img, video, svg { max-width: 100%; height: auto; }\n.container { width: 100%; max-width: 1200px; box-sizing: border-box; }\npre, table { overflow-x: auto; max-width: 100%; }`,
+            suggestedFix: 'Identify the exact overflowing element and replace fixed widths with max-width: 100% and min-width: 0 on flex/grid children. Avoid applying overflow-x: hidden to body/html, which masks real layout defects.',
+            codeSnippet: `/* Investigate the overflowing container & flex/grid children */\n.content-container {\n  max-width: 100%;\n  min-width: 0;\n  box-sizing: border-box;\n}\nimg, video, svg { max-width: 100%; height: auto; }\npre, table { display: block; max-width: 100%; overflow-x: auto; }`,
             wcagOrStandard: 'WCAG 1.4.10 Reflow',
+            needsReview: true,
+            reviewReason: 'Check the highlighted element in the Viewports screenshot before changing layout widths; do not hide overflow globally with overflow-x: hidden.',
           });
         } else if (issue.type === 'viewport-meta') {
           fixes.push({
@@ -269,7 +293,7 @@ function buildDeterministicFixes(report: Omit<AuditReport, 'aiRemediation'>): Ai
     }
   }
 
-  // 7. SEO failures & key warnings
+  // 7. SEO failures
   if (report.seo) {
     const failChecks = report.seo.checks.filter((c) => c.status === 'fail');
     for (const chk of failChecks.slice(0, 5)) {
@@ -294,6 +318,8 @@ function buildDeterministicFixes(report: Omit<AuditReport, 'aiRemediation'>): Ai
         suggestedFix: chk.recommendation,
         codeSnippet: snippet,
         wcagOrStandard: 'Technical SEO',
+        needsReview: ['seo-title', 'seo-description', 'seo-h1', 'seo-og'].includes(chk.id),
+        reviewReason: 'Customize the placeholder copy to accurately reflect this page’s content.',
       });
     }
   }
@@ -318,12 +344,7 @@ function buildExecutiveSummary(report: Omit<AuditReport, 'aiRemediation'>, fixes
   return { summary, priorities };
 }
 
-async function callGemini(
-  report: Omit<AuditReport, 'aiRemediation'>,
-  baselineFixes: AiFixItem[],
-  apiKey: string,
-  model: string
-): Promise<AiRemediationResult> {
+function buildAuditPrompt(report: Omit<AuditReport, 'aiRemediation'>): string {
   const compactContext = {
     url: report.url,
     overallScore: report.overallScore,
@@ -367,7 +388,7 @@ async function callGemini(
     seoFailures: report.seo?.checks.filter((c) => c.status !== 'pass').slice(0, 8),
   };
 
-  const prompt = `You are a principal web accessibility (WCAG 2.2), performance, UI, and SEO engineer.
+  return `You are a principal web accessibility (WCAG 2.2), performance, UI, and SEO engineer.
 Analyze this automated website audit JSON and return STRICT JSON ONLY (no markdown fences) matching this exact schema:
 {
   "executiveSummary": "2-3 clear sentences summarizing site health, biggest risks, and immediate impact",
@@ -381,16 +402,121 @@ Analyze this automated website audit JSON and return STRICT JSON ONLY (no markdo
       "selector": "optional css selector or url",
       "explanation": "plain-English root cause explanation",
       "impact": "who is affected and why it matters",
-      "suggestedFix": "step-by-step concrete remediation",
+      "suggestedFix": "step-by-step concrete remediation (never advise overflow-x: hidden as a fix for horizontal overflow)",
       "codeSnippet": "copy-pasteable HTML/CSS/JS fix snippet",
-      "wcagOrStandard": "e.g. WCAG 2.2 SC 1.4.3 or Core Web Vitals"
+      "wcagOrStandard": "e.g. WCAG 2.2 SC 1.4.3 or Core Web Vitals",
+      "needsReview": true,
+      "reviewReason": "brief note when a developer should confirm the exact label, alt text, or layout change"
     }
   ]
 }
 Include up to 12 highest-impact fixes. Tailor code snippets to the real findings.
 Audit data:
 ${JSON.stringify(compactContext)}`;
+}
 
+function parseAiJson(
+  rawText: string,
+  report: Omit<AuditReport, 'aiRemediation'>,
+  baselineFixes: AiFixItem[],
+  meta: { provider: 'gemini' | 'azure-openai'; model: string; note: string }
+): AiRemediationResult {
+  const cleanJson = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  const parsed = JSON.parse(cleanJson) as {
+    executiveSummary?: string;
+    topPriorities?: string[];
+    fixes?: Array<Partial<AiFixItem>>;
+  };
+
+  const parsedFixes: AiFixItem[] = (parsed.fixes || []).map((f, idx) => ({
+    id: `ai-${idx + 1}`,
+    category: (['accessibility', 'viewport', 'images', 'links', 'performance', 'seo'].includes(String(f.category))
+      ? f.category
+      : 'accessibility') as AiFixItem['category'],
+    severity: (['critical', 'serious', 'moderate', 'minor', 'info'].includes(String(f.severity))
+      ? f.severity
+      : 'moderate') as ImpactLevel,
+    title: f.title || 'Recommended fix',
+    source: f.source || (meta.provider === 'azure-openai' ? 'Azure OpenAI' : 'Gemini AI'),
+    selector: f.selector,
+    explanation: f.explanation || '',
+    impact: f.impact || '',
+    suggestedFix: f.suggestedFix || '',
+    codeSnippet: f.codeSnippet,
+    wcagOrStandard: f.wcagOrStandard,
+    needsReview: Boolean(f.needsReview),
+    reviewReason: f.reviewReason,
+  }));
+
+  const fallbackSummary = buildExecutiveSummary(report, baselineFixes);
+
+  return {
+    provider: meta.provider,
+    model: meta.model,
+    note: meta.note,
+    executiveSummary: parsed.executiveSummary || fallbackSummary.summary,
+    topPriorities: Array.isArray(parsed.topPriorities) && parsed.topPriorities.length > 0
+      ? parsed.topPriorities.slice(0, 5)
+      : fallbackSummary.priorities,
+    fixes: parsedFixes.length > 0 ? parsedFixes : baselineFixes,
+  };
+}
+
+async function callAzureOpenAi(
+  report: Omit<AuditReport, 'aiRemediation'>,
+  baselineFixes: AiFixItem[],
+  config: { endpoint: string; apiKey: string; deployment: string; apiVersion: string }
+): Promise<AiRemediationResult> {
+  const base = config.endpoint.replace(/\/+$/, '');
+  const url = `${base}/openai/deployments/${encodeURIComponent(config.deployment)}/chat/completions?api-version=${encodeURIComponent(config.apiVersion)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 35000);
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'api-key': config.apiKey,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: 'You are a principal web accessibility, responsive UI, performance, and SEO engineer. Respond strictly with valid JSON.' },
+          { role: 'user', content: buildAuditPrompt(report) },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Azure OpenAI HTTP ${res.status}: ${truncateText(body, 180)}`);
+    }
+
+    const payload = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const rawText = payload.choices?.[0]?.message?.content;
+    if (!rawText) throw new Error('Azure OpenAI returned empty content.');
+
+    return parseAiJson(rawText, report, baselineFixes, {
+      provider: 'azure-openai',
+      model: config.deployment,
+      note: `Explanations and code fixes generated via Azure OpenAI (${config.deployment}).`,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGemini(
+  report: Omit<AuditReport, 'aiRemediation'>,
+  baselineFixes: AiFixItem[],
+  apiKey: string,
+  model: string
+): Promise<AiRemediationResult> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 35000);
@@ -401,7 +527,7 @@ ${JSON.stringify(compactContext)}`;
       headers: { 'content-type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
+        contents: [{ parts: [{ text: buildAuditPrompt(report) }] }],
         generationConfig: {
           temperature: 0.2,
           responseMimeType: 'application/json',
@@ -418,47 +544,13 @@ ${JSON.stringify(compactContext)}`;
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      throw new Error('Gemini API returned empty content.');
-    }
+    if (!rawText) throw new Error('Gemini API returned empty content.');
 
-    const cleanJson = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
-    const parsed = JSON.parse(cleanJson) as {
-      executiveSummary?: string;
-      topPriorities?: string[];
-      fixes?: Array<Partial<AiFixItem>>;
-    };
-
-    const geminiFixes: AiFixItem[] = (parsed.fixes || []).map((f, idx) => ({
-      id: `ai-${idx + 1}`,
-      category: (['accessibility', 'viewport', 'images', 'links', 'performance', 'seo'].includes(String(f.category))
-        ? f.category
-        : 'accessibility') as AiFixItem['category'],
-      severity: (['critical', 'serious', 'moderate', 'minor', 'info'].includes(String(f.severity))
-        ? f.severity
-        : 'moderate') as ImpactLevel,
-      title: f.title || 'Recommended fix',
-      source: f.source || 'Gemini AI',
-      selector: f.selector,
-      explanation: f.explanation || '',
-      impact: f.impact || '',
-      suggestedFix: f.suggestedFix || '',
-      codeSnippet: f.codeSnippet,
-      wcagOrStandard: f.wcagOrStandard,
-    }));
-
-    const fallbackSummary = buildExecutiveSummary(report, baselineFixes);
-
-    return {
+    return parseAiJson(rawText, report, baselineFixes, {
       provider: 'gemini',
       model,
       note: `Explanations and code fixes generated live via Google Gemini (${model}).`,
-      executiveSummary: parsed.executiveSummary || fallbackSummary.summary,
-      topPriorities: Array.isArray(parsed.topPriorities) && parsed.topPriorities.length > 0
-        ? parsed.topPriorities.slice(0, 5)
-        : fallbackSummary.priorities,
-      fixes: geminiFixes.length > 0 ? geminiFixes : baselineFixes,
-    };
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -471,6 +563,34 @@ export async function runAiRemediation(
   const baselineFixes = buildDeterministicFixes(report);
   const { summary, priorities } = buildExecutiveSummary(report, baselineFixes);
 
+  // 1. Prefer Azure OpenAI when configured (enterprise-approved endpoint)
+  const azureEndpoint = (process.env.AZURE_OPENAI_ENDPOINT ?? '').trim();
+  const azureApiKey = (process.env.AZURE_OPENAI_API_KEY ?? '').trim();
+  const azureDeployment = (process.env.AZURE_OPENAI_DEPLOYMENT ?? '').trim();
+  const azureApiVersion = (process.env.AZURE_OPENAI_API_VERSION ?? '2024-10-21').trim();
+
+  if (azureEndpoint && azureApiKey && azureDeployment) {
+    try {
+      return await callAzureOpenAi(report, baselineFixes, {
+        endpoint: azureEndpoint,
+        apiKey: azureApiKey,
+        deployment: azureDeployment,
+        apiVersion: azureApiVersion,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        provider: 'built-in-engine',
+        note: `Azure OpenAI call failed (${msg}); generated fixes using the built-in remediation engine.`,
+        executiveSummary: summary,
+        topPriorities: priorities,
+        fixes: baselineFixes,
+        error: msg,
+      };
+    }
+  }
+
+  // 2. Otherwise use Google Gemini when configured
   const apiKey = (options.geminiApiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
   const model = (options.geminiModel ?? process.env.GEMINI_MODEL ?? 'gemini-2.5-flash').trim();
 
@@ -490,9 +610,10 @@ export async function runAiRemediation(
     }
   }
 
+  // 3. Zero-key built-in remediation engine
   return {
     provider: 'built-in-engine',
-    note: 'GEMINI_API_KEY not configured; using the built-in WCAG 2.2 / performance / SEO remediation engine. Set GEMINI_API_KEY to enable live Gemini AI explanations.',
+    note: 'Using the built-in WCAG 2.2 / performance / SEO remediation engine (no API key required). Set GEMINI_API_KEY or AZURE_OPENAI_* to enable live LLM explanations.',
     executiveSummary: summary,
     topPriorities: priorities,
     fixes: baselineFixes,

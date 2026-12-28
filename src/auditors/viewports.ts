@@ -15,7 +15,7 @@ interface ViewportSpec {
 const VIEWPORT_SPECS: ViewportSpec[] = [
   { name: 'desktop', label: 'Desktop (1440×900)', width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
   { name: 'tablet', label: 'Tablet (768×1024)', width: 768, height: 1024, deviceScaleFactor: 1, isMobile: true, hasTouch: true },
-  { name: 'mobile', label: 'Mobile (390×844)', width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  { name: 'mobile', label: 'Mobile (375×812)', width: 375, height: 812, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 ];
 
 export async function runViewportsAudit(
@@ -204,6 +204,8 @@ export async function runViewportsAudit(
       }
 
       let screenshotBase64: string | undefined;
+      let annotatedScreenshotBase64: string | undefined;
+      let highlightedElementsCount = 0;
       let fullPageScreenshotBase64: string | undefined;
       if (includeScreenshots) {
         const buf = await page.screenshot({ type: 'jpeg', quality: 72, fullPage: false });
@@ -213,6 +215,66 @@ export async function runViewportsAudit(
         if (metrics.scrollHeight <= 4200) {
           const fullBuf = await page.screenshot({ type: 'jpeg', quality: 60, fullPage: true });
           fullPageScreenshotBase64 = fullBuf.toString('base64');
+        }
+
+        // Capture annotated screenshot highlighting overflowing elements & small tap targets
+        if (metrics.overflowingCount > 0 || metrics.smallTargetsCount > 0) {
+          highlightedElementsCount = await page.evaluate((isTouchDevice: boolean) => {
+            const STYLE_ID = '__sitepulse_highlight_style';
+            const style = document.createElement('style');
+            style.id = STYLE_ID;
+            style.textContent = `
+              [data-sp-overflow] { outline: 3px dashed #dc2626 !important; outline-offset: -2px !important; }
+              [data-sp-target] { outline: 2.5px dotted #d97706 !important; outline-offset: 2px !important; }
+            `;
+            document.head.appendChild(style);
+
+            let count = 0;
+            const clientWidth = document.documentElement.clientWidth;
+            const allEls = Array.from(document.querySelectorAll('body *')).slice(0, 600);
+            for (const el of allEls) {
+              const cs = getComputedStyle(el);
+              if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position === 'fixed') continue;
+              const rect = el.getBoundingClientRect();
+              if (rect.width === 0 || rect.height === 0) continue;
+              if (rect.right > clientWidth + 2) {
+                el.setAttribute('data-sp-overflow', '1');
+                count++;
+              }
+            }
+
+            const minTarget = isTouchDevice ? 24 : 24;
+            const interactive = Array.from(
+              document.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, [role="button"]')
+            );
+            for (const el of interactive) {
+              const cs = getComputedStyle(el);
+              if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+              const rect = el.getBoundingClientRect();
+              if (rect.width === 0 || rect.height === 0) continue;
+              const isInlineInText =
+                el.tagName === 'A' &&
+                cs.display === 'inline' &&
+                Boolean(el.closest('p, li, dd, blockquote'));
+              if (isInlineInText) continue;
+              if (rect.width < minTarget || rect.height < minTarget) {
+                el.setAttribute('data-sp-target', '1');
+                count++;
+              }
+            }
+            return count;
+          }, spec.hasTouch);
+
+          if (highlightedElementsCount > 0) {
+            const annBuf = await page.screenshot({ type: 'jpeg', quality: 72, fullPage: false });
+            annotatedScreenshotBase64 = annBuf.toString('base64');
+          }
+
+          await page.evaluate(() => {
+            document.getElementById('__sitepulse_highlight_style')?.remove();
+            document.querySelectorAll('[data-sp-overflow]').forEach((el) => el.removeAttribute('data-sp-overflow'));
+            document.querySelectorAll('[data-sp-target]').forEach((el) => el.removeAttribute('data-sp-target'));
+          });
         }
       }
 
@@ -233,6 +295,8 @@ export async function runViewportsAudit(
         overflowingElementsCount: metrics.overflowingCount,
         issues,
         screenshotBase64,
+        annotatedScreenshotBase64,
+        highlightedElementsCount,
         screenshotMimeType: includeScreenshots ? 'image/jpeg' : undefined,
         fullPageScreenshotBase64,
         score: clampScore(100 - penalty),

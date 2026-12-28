@@ -28,7 +28,7 @@ const state = {
   activeTab: 'overview',
   a11yFilter: 'all',
   aiFilter: 'all',
-  vpFullPage: false,
+  vpMode: 'annotated',
   eventSource: null,
   stageStatuses: {},
   history: [],
@@ -183,7 +183,10 @@ async function loadHealth() {
       wave.innerHTML = '<span class="status-dot"></span><span>WAVE: Heuristic Mode</span>';
       wave.className = 'chip chip-fallback';
     }
-    if (data.integrations?.geminiConfigured) {
+    if (data.integrations?.azureOpenAiConfigured) {
+      ai.innerHTML = `<span class="status-dot"></span><span>AI: Azure (${esc(data.integrations.azureDeployment)})</span>`;
+      ai.className = 'chip chip-active';
+    } else if (data.integrations?.geminiConfigured) {
       ai.innerHTML = `<span class="status-dot"></span><span>AI: Gemini (${esc(data.integrations.geminiModel)})</span>`;
       ai.className = 'chip chip-active';
     } else {
@@ -479,12 +482,13 @@ function renderOverview(r) {
     .join('');
 
   const ai = r.aiRemediation;
+  const aiLabel = (p, m) => p === 'azure-openai' ? `Azure OpenAI${m ? ` (${esc(m)})` : ''}` : p === 'gemini' ? `Gemini (${esc(m)})` : 'Built-in Engine';
   const aiSummaryCard = ai
     ? `
       <div class="card">
         <div class="issue-top" style="margin-bottom:10px;">
           <h3 class="section-title" style="margin:0;">Executive Summary</h3>
-          <span class="badge ${ai.provider === 'gemini' ? 'badge-good' : 'badge-info'}">${ai.provider === 'gemini' ? `Gemini (${esc(ai.model)})` : 'Built-in Engine'}</span>
+          <span class="badge ${ai.provider !== 'built-in-engine' ? 'badge-good' : 'badge-info'}">${aiLabel(ai.provider, ai.model)}</span>
         </div>
         <p style="margin:0 0 14px;color:var(--ink-secondary);font-size:14px;">${esc(ai.executiveSummary)}</p>
         ${ai.topPriorities?.length ? `<ol class="priority-list">${ai.topPriorities.map((p, i) => `<li class="priority-item"><span class="priority-num tabular">${i + 1}</span><span>${esc(p)}</span></li>`).join('')}</ol>` : ''}
@@ -592,22 +596,30 @@ function bindA11yEvents() {
 function renderViewports(r) {
   const vp = r.viewports;
   if (!vp) return '<div class="card">Viewport testing was skipped.</div>';
+  const hasAnnotated = vp.viewports.some((v) => Boolean(v.annotatedScreenshotBase64));
   return `
     <div class="card">
-      <div class="issue-top" style="margin-bottom:14px;">
+      <div class="issue-top" style="margin-bottom:12px;">
         <div>
           <h3 class="section-title" style="margin:0;">Desktop, Tablet &amp; Mobile UI</h3>
           <p class="issue-meta" style="margin:2px 0 0;">Viewport meta: <span class="mono">${esc(vp.viewportMetaContent || 'Missing')}</span> · Click any preview to zoom</p>
         </div>
         <div class="filter-row" style="margin:0;">
-          <button type="button" class="pill-btn ${!state.vpFullPage ? 'active' : ''}" data-vp-mode="fold">Above the fold</button>
-          <button type="button" class="pill-btn ${state.vpFullPage ? 'active' : ''}" data-vp-mode="full">Full page</button>
+          ${hasAnnotated ? `<button type="button" class="pill-btn ${state.vpMode === 'annotated' ? 'active' : ''}" data-vp-mode="annotated">Highlight defects</button>` : ''}
+          <button type="button" class="pill-btn ${state.vpMode === 'fold' || (!hasAnnotated && state.vpMode === 'annotated') ? 'active' : ''}" data-vp-mode="fold">Clean capture</button>
+          <button type="button" class="pill-btn ${state.vpMode === 'full' ? 'active' : ''}" data-vp-mode="full">Full page</button>
         </div>
       </div>
+      <div class="notice">Testing fixed breakpoints (1440px, 768px, 375px) complements — and does not replace — checking fluid behavior between breakpoints.${hasAnnotated ? ' Dashed <strong>red</strong> outlines mark overflowing elements; dotted <strong>amber</strong> outlines mark tap targets under 24×24px.' : ''}</div>
       <div class="vp-grid">
         ${vp.viewports
           .map((v) => {
-            const shot = state.vpFullPage && v.fullPageScreenshotBase64 ? v.fullPageScreenshotBase64 : v.screenshotBase64;
+            const shot =
+              state.vpMode === 'annotated' && v.annotatedScreenshotBase64
+                ? v.annotatedScreenshotBase64
+                : state.vpMode === 'full' && v.fullPageScreenshotBase64
+                  ? v.fullPageScreenshotBase64
+                  : v.screenshotBase64;
             const chrome = v.name === 'mobile'
               ? '<div class="device-chrome"><span class="device-pill"></span></div>'
               : `<div class="device-chrome"><span class="device-dot"></span><span class="device-dot"></span><span class="device-dot"></span><span class="device-label-tiny mono">${v.width}×${v.height}</span></div>`;
@@ -634,7 +646,7 @@ function renderViewports(r) {
 function bindViewportEvents() {
   document.querySelectorAll('[data-vp-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.vpFullPage = btn.dataset.vpMode === 'full';
+      state.vpMode = btn.dataset.vpMode;
       renderActiveTab();
     });
   });
@@ -842,6 +854,7 @@ function renderSeo(r) {
 function renderAiFixes(r) {
   const ai = r.aiRemediation;
   if (!ai) return '<div class="card">AI remediation was skipped.</div>';
+  const aiLabel = (p, m) => p === 'azure-openai' ? `Azure OpenAI${m ? ` (${esc(m)})` : ''}` : p === 'gemini' ? `Gemini (${esc(m)})` : 'Built-in Engine';
   const categories = ['all', 'accessibility', 'viewport', 'images', 'links', 'performance', 'seo'];
   const filtered = state.aiFilter === 'all' ? ai.fixes : ai.fixes.filter((f) => f.category === state.aiFilter);
 
@@ -849,7 +862,7 @@ function renderAiFixes(r) {
     <div class="card">
       <div class="issue-top" style="margin-bottom:10px;">
         <h3 class="section-title" style="margin:0;">AI-Generated Explanations &amp; Fixes</h3>
-        <span class="badge ${ai.provider === 'gemini' ? 'badge-good' : 'badge-info'}">${ai.provider === 'gemini' ? `Gemini (${esc(ai.model)})` : 'Built-in Engine'}</span>
+        <span class="badge ${ai.provider !== 'built-in-engine' ? 'badge-good' : 'badge-info'}">${aiLabel(ai.provider, ai.model)}</span>
       </div>
       ${ai.note ? `<div class="notice">${esc(ai.note)}</div>` : ''}
       <p style="color:var(--ink-secondary);margin-top:0;">${esc(ai.executiveSummary)}</p>
@@ -864,11 +877,11 @@ function renderAiFixes(r) {
         <div class="issue-card">
           <div class="issue-top">
             <div class="issue-title">${esc(f.title)}</div>
-            <div style="display:flex;gap:6px;"><span class="badge ${badgeCls(f.severity)}">${esc(f.severity)}</span><span class="badge badge-info">${esc(f.category)}</span></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">${f.needsReview ? '<span class="badge badge-warn">Needs review</span>' : ''}<span class="badge ${badgeCls(f.severity)}">${esc(f.severity)}</span><span class="badge badge-info">${esc(f.category)}</span></div>
           </div>
           <div class="issue-meta">Source: ${esc(f.source)}${f.wcagOrStandard ? ` · ${esc(f.wcagOrStandard)}` : ''}${f.selector ? ` · <span class="mono">${esc(f.selector)}</span>` : ''}</div>
           <p class="issue-body"><strong>Why it matters:</strong> ${esc(f.explanation)} ${esc(f.impact)}</p>
-          <div class="fix-callout"><strong>Suggested fix:</strong> ${esc(f.suggestedFix)}</div>
+          <div class="fix-callout"><strong>Suggested fix:</strong> ${esc(f.suggestedFix)}${f.reviewReason ? `<div style="margin-top:6px;font-size:12px;color:var(--warn);"><strong>Review note:</strong> ${esc(f.reviewReason)}</div>` : ''}</div>
           ${f.codeSnippet ? `
             <div class="code-wrap">
               <button type="button" class="copy-btn" data-copy-target="fix-code-${idx}">Copy</button>

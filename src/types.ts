@@ -29,6 +29,8 @@ export interface AuditOptions {
   geminiModel?: string;
   includeScreenshots?: boolean;
   timeoutMs?: number;
+  allowPrivateUrls?: boolean;
+  allowedHosts?: string[];
 }
 
 export interface ProgressEvent {
@@ -129,6 +131,8 @@ export interface ViewportResult {
   overflowingElementsCount: number;
   issues: ViewportIssue[];
   screenshotBase64?: string;
+  annotatedScreenshotBase64?: string;
+  highlightedElementsCount?: number;
   screenshotMimeType?: string;
   fullPageScreenshotBase64?: string;
   score: number;
@@ -317,10 +321,12 @@ export interface AiFixItem {
   suggestedFix: string;
   codeSnippet?: string;
   wcagOrStandard?: string;
+  needsReview?: boolean;
+  reviewReason?: string;
 }
 
 export interface AiRemediationResult {
-  provider: 'gemini' | 'built-in-engine';
+  provider: 'gemini' | 'azure-openai' | 'built-in-engine';
   model?: string;
   note?: string;
   executiveSummary: string;

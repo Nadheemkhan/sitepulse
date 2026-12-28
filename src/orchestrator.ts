@@ -17,7 +17,7 @@ import type {
 } from './types.js';
 import { launchAuditBrowser } from './utils/browser.js';
 import { clampScore, computeWeightedOverallScore, scoreToGrade, scoreToStatus } from './utils/scoring.js';
-import { normalizeTargetUrl } from './utils/url.js';
+import { assertSafeTargetUrl, normalizeTargetUrl } from './utils/url.js';
 import { runAxeAudit } from './auditors/accessibility-axe.js';
 import { runWaveAudit } from './auditors/accessibility-wave.js';
 import { runViewportsAudit } from './auditors/viewports.js';
@@ -34,6 +34,10 @@ export async function runFullAudit(
   onProgress?: ProgressCallback
 ): Promise<AuditReport> {
   const url = normalizeTargetUrl(options.url);
+  await assertSafeTargetUrl(url, {
+    allowPrivate: options.allowPrivateUrls ?? false,
+    allowedHosts: options.allowedHosts,
+  });
   const startedAtDate = new Date();
   const startedAt = startedAtDate.toISOString();
   const id = `audit-${startedAtDate.getTime().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;

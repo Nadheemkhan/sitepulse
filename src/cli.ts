@@ -27,6 +27,7 @@ program
   .option('--wave-key <key>', 'WebAIM WAVE API key (overrides WAVE_API_KEY env)')
   .option('--gemini-key <key>', 'Google Gemini API key (overrides GEMINI_API_KEY env)')
   .option('--timeout <ms>', 'Navigation timeout in milliseconds', '30000')
+  .option('--block-private', 'Block private, loopback, and metadata IP addresses (enabled by default on server)', false)
   .action(async (url: string, opts) => {
     const format = (['html', 'json', 'both'].includes(opts.format) ? opts.format : 'both') as ReportFormat;
 
@@ -51,6 +52,7 @@ program
           waveApiKey: opts.waveKey,
           geminiApiKey: opts.geminiKey,
           timeoutMs: parseInt(opts.timeout, 10) || 30000,
+          allowPrivateUrls: !opts.blockPrivate,
         },
         (ev) => {
           const icon =

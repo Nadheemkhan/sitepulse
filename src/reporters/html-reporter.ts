@@ -360,11 +360,12 @@ export function renderHtmlReport(report: AuditReport): string {
         </div>
       \`).join('');
       const ai = REPORT.aiRemediation;
+      const aiLabel = (p, m) => p === 'azure-openai' ? 'Azure OpenAI' + (m ? ' (' + esc(m) + ')' : '') : p === 'gemini' ? 'Gemini AI' : 'Built-in Engine';
       const summary = ai ? \`
         <div class="card">
           <div class="issue-head" style="margin-bottom:10px;">
             <h2 style="margin:0;">Executive Summary</h2>
-            <span class="badge \${ai.provider === 'gemini' ? 'badge-good' : 'badge-info'}">\${ai.provider === 'gemini' ? 'Gemini AI' : 'Built-in Engine'}</span>
+            <span class="badge \${ai.provider !== 'built-in-engine' ? 'badge-good' : 'badge-info'}">\${aiLabel(ai.provider, ai.model)}</span>
           </div>
           <p style="margin:0 0 14px;color:var(--ink-secondary);">\${esc(ai.executiveSummary)}</p>
           \${ai.topPriorities?.length ? '<ol class="priority-list">' + ai.topPriorities.map((p, i) => '<li class="priority-item"><span class="priority-num tabular">' + (i + 1) + '</span><span>' + esc(p) + '</span></li>').join('') + '</ol>' : ''}
@@ -412,11 +413,13 @@ export function renderHtmlReport(report: AuditReport): string {
       const vp = REPORT.viewports;
       if (!vp) return '<div class="card">Viewport testing was skipped.</div>';
       return \`<div class="card"><h2>Responsive Viewports (click any screenshot to zoom)</h2>
+        <div class="note">Testing fixed breakpoints (1440px, 768px, 375px) complements — and does not replace — checking fluid behavior between breakpoints. Dashed <strong>red</strong> outlines mark overflowing elements; dotted <strong>amber</strong> outlines mark tap targets under 24×24px.</div>
         <div class="vp-grid">
           \${vp.viewports.map(v => {
             const chrome = v.name === 'mobile'
               ? '<div class="device-chrome"><span class="device-pill"></span></div>'
               : '<div class="device-chrome"><span class="device-dot"></span><span class="device-dot"></span><span class="device-dot"></span></div>';
+            const shot = v.annotatedScreenshotBase64 || v.screenshotBase64;
             return \`<div class="issue-item" style="margin:0;">
               <div class="issue-head">
                 <strong>\${esc(v.label)}</strong>
@@ -427,7 +430,7 @@ export function renderHtmlReport(report: AuditReport): string {
                 Small targets: <strong>\${v.smallTapTargetsCount}</strong> ·
                 Small text: <strong>\${v.smallTextElementsCount}</strong>
               </div>
-              \${v.screenshotBase64 ? \`<div class="device-frame" data-zoom="1">\${chrome}<img class="vp-shot" src="data:image/jpeg;base64,\${v.screenshotBase64}" alt="\${esc(v.label)} screenshot" /></div>\` : ''}
+              \${shot ? \`<div class="device-frame" data-zoom="1">\${chrome}<img class="vp-shot" src="data:image/jpeg;base64,\${shot}" alt="\${esc(v.label)} screenshot" /></div>\` : ''}
               \${v.issues.map(i => \`<div style="font-size:12px;margin-top:8px;"><span class="badge \${badgeClass(i.severity)}">\${esc(i.severity)}</span> \${esc(i.message)}</div>\`).join('')}
             </div>\`;
           }).join('')}
@@ -505,18 +508,19 @@ export function renderHtmlReport(report: AuditReport): string {
     function renderAi() {
       const ai = REPORT.aiRemediation;
       if (!ai) return '<div class="card">AI remediation was skipped.</div>';
-      return \`<div class="card"><div class="issue-head" style="margin-bottom:10px;"><h2 style="margin:0;">AI Explanations &amp; Suggested Fixes</h2><span class="badge \${ai.provider === 'gemini' ? 'badge-good' : 'badge-info'}">\${ai.provider === 'gemini' ? 'Gemini AI' : 'Built-in Engine'}</span></div>
+      const aiLabel = (p, m) => p === 'azure-openai' ? 'Azure OpenAI' + (m ? ' (' + esc(m) + ')' : '') : p === 'gemini' ? 'Gemini AI' : 'Built-in Engine';
+      return \`<div class="card"><div class="issue-head" style="margin-bottom:10px;"><h2 style="margin:0;">AI Explanations &amp; Suggested Fixes</h2><span class="badge \${ai.provider !== 'built-in-engine' ? 'badge-good' : 'badge-info'}">\${aiLabel(ai.provider, ai.model)}</span></div>
         \${ai.note ? '<div class="note">' + esc(ai.note) + '</div>' : ''}
         <p style="color:var(--ink-secondary);margin-top:0;">\${esc(ai.executiveSummary)}</p>
         \${ai.fixes.map((f, idx) => \`
           <div class="issue-item">
             <div class="issue-head">
               <div class="issue-title">\${esc(f.title)}</div>
-              <div style="display:flex;gap:6px;"><span class="badge \${badgeClass(f.severity)}">\${esc(f.severity)}</span> <span class="badge badge-info">\${esc(f.category)}</span></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">\${f.needsReview ? '<span class="badge badge-warn">Needs review</span>' : ''}<span class="badge \${badgeClass(f.severity)}">\${esc(f.severity)}</span> <span class="badge badge-info">\${esc(f.category)}</span></div>
             </div>
             <div style="font-size:12px;color:var(--ink-muted);margin-top:4px;">Source: \${esc(f.source)}\${f.wcagOrStandard ? ' · ' + esc(f.wcagOrStandard) : ''}</div>
             <p class="issue-desc"><strong>Why it matters:</strong> \${esc(f.explanation)} \${esc(f.impact)}</p>
-            <div class="fix-callout"><strong>Suggested fix:</strong> \${esc(f.suggestedFix)}</div>
+            <div class="fix-callout"><strong>Suggested fix:</strong> \${esc(f.suggestedFix)}\${f.reviewReason ? '<div style="margin-top:6px;font-size:12px;color:var(--warn);"><strong>Review note:</strong> ' + esc(f.reviewReason) + '</div>' : ''}</div>
             \${f.codeSnippet ? \`<div class="code-wrap"><button class="copy-btn" data-copy="\${idx}">Copy</button><pre class="code" id="snip-\${idx}">\${esc(f.codeSnippet)}</pre></div>\` : ''}
           </div>\`).join('')}
       </div>\`;
