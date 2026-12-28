@@ -1,11 +1,11 @@
 {
-  "name": "web-auditor",
+  "name": "sitepulse",
   "version": "1.0.0",
-  "description": "Automated web auditing platform: WCAG 2.2 (axe-core + WAVE), responsive viewports, images, broken links, Lighthouse, SEO, AI fixes, and HTML/JSON reports.",
+  "description": "SitePulse: Automated web auditing platform (WCAG 2.2 via axe-core & WAVE, responsive viewports, images, broken links, Lighthouse, SEO, AI fixes, and HTML/JSON reports).",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "web-auditor": "dist/cli.js"
+    "sitepulse": "dist/cli.js"
   },
   "scripts": {
     "build": "tsc",

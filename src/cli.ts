@@ -8,8 +8,8 @@ import type { ReportFormat } from './types.js';
 const program = new Command();
 
 program
-  .name('web-auditor')
-  .description('Automated WCAG 2.2 accessibility, responsive UI, image, links, Lighthouse, SEO, and AI remediation auditor.')
+  .name('sitepulse')
+  .description('SitePulse — Automated WCAG 2.2 accessibility, responsive UI, image, links, Lighthouse, SEO, and AI remediation auditor.')
   .version('1.0.0')
   .argument('<url>', 'Target URL to audit')
   .option('-f, --format <format>', 'Report format: html, json, or both', 'both')
@@ -31,7 +31,7 @@ program
     const format = (['html', 'json', 'both'].includes(opts.format) ? opts.format : 'both') as ReportFormat;
 
     console.log('');
-    console.log(`  Web Auditor · Starting audit for ${url}`);
+    console.log(`  SitePulse · Starting audit for ${url}`);
     console.log('  ──────────────────────────────────────────────────────────');
 
     try {

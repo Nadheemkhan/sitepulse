@@ -212,7 +212,7 @@ app.get('/{*splat}', (_req, res) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n  Web Auditor Dashboard running on http://localhost:${PORT}`);
+  console.log(`\n  SitePulse Dashboard running on http://localhost:${PORT}`);
   console.log(`  Reports directory : ${REPORTS_DIR}`);
   console.log(`  Gemini AI         : ${process.env.GEMINI_API_KEY ? 'Enabled' : 'Fallback engine (set GEMINI_API_KEY for live Gemini)'}`);
   console.log(`  WebAIM WAVE API   : ${process.env.WAVE_API_KEY ? 'Enabled' : 'Heuristic fallback (set WAVE_API_KEY for official API)'}\n`);

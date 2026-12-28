@@ -1,4 +1,4 @@
-# LensCheck
+# SitePulse
 
 Automated website auditing platform built with **Node.js, TypeScript, Playwright, axe-core, WAVE, and Lighthouse**. Includes both a **Web Dashboard** (with live SSE progress streaming, animated score rings, device-framed screenshots, and slide-over history) and a **CLI**, exporting standalone interactive **HTML** and **JSON** reports.
 
@@ -16,10 +16,14 @@ Automated website auditing platform built with **Node.js, TypeScript, Playwright
 ## Local Setup
 
 ```bash
+git clone https://github.com/Nadheemkhan/sitepulse.git
+cd sitepulse
 npm install
 cp .env.example .env
 npm run build
 ```
+
+> **Browser note:** SitePulse uses `playwright-core` and auto-detects installed Google Chrome. If Chrome is not installed on your machine, run `npx playwright-core install chromium` once.
 
 ### Run the Web Dashboard
 
@@ -39,25 +43,27 @@ Flags: `--format html|json|both`, `--out <dir>`, `--no-lighthouse`, `--no-ai`, `
 
 ## Environment Variables (Optional)
 
-| Variable | Description |
-| --- | --- |
-| `PORT` | Server port (default `3000`; `8080` inside Docker) |
-| `REPORTS_DIR` | Directory where `.html` / `.json` reports are stored (default `./reports`) |
-| `GEMINI_API_KEY` | Enables live Google Gemini AI explanations and code fixes |
-| `GEMINI_MODEL` | Gemini model name (default `gemini-2.5-flash`) |
-| `WAVE_API_KEY` | Enables the official WebAIM WAVE API (`reporttype=4`) |
-| `CHROME_PATH` | Optional override for Chrome / Chromium executable path |
+You can run SitePulse with **zero API keys** — both the built-in remediation engine and the Playwright DOM WAVE-style checks work automatically out of the box.
+
+| Variable | Description | Free Option |
+| --- | --- | --- |
+| `PORT` | Server port (default `3000`; `8080` inside Docker) | — |
+| `REPORTS_DIR` | Directory where `.html` / `.json` reports are stored (default `./reports`) | — |
+| `GEMINI_API_KEY` | Enables live Google Gemini AI explanations and code fixes | Free tier via [Google AI Studio](https://aistudio.google.com/) (rate-limited Flash models) |
+| `GEMINI_MODEL` | Gemini model name (default `gemini-2.5-flash`) | — |
+| `WAVE_API_KEY` | Enables the official WebAIM WAVE API (`reporttype=4`, 3 credits/scan) | 100 free starter credits at [wave.webaim.org/api](https://wave.webaim.org/api/) |
+| `CHROME_PATH` | Optional override for Chrome / Chromium executable path | — |
 
 ## Docker Deployment
 
 This project runs headless Chromium (Playwright + Lighthouse), so deploy it to a container platform rather than static-only hosting:
 
 ```bash
-docker build -t lenscheck .
+docker build -t sitepulse .
 docker run -p 8080:8080 \
   -e GEMINI_API_KEY=your_key_here \
   -e WAVE_API_KEY=your_key_here \
-  lenscheck
+  sitepulse
 ```
 
 Recommended hosts: **Google Cloud Run**, **Railway**, **Render**, or **Fly.io** (give the container at least **1–2 GB RAM** for Chromium + Lighthouse).
