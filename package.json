@@ -1,0 +1,39 @@
+{
+  "name": "web-auditor",
+  "version": "1.0.0",
+  "description": "Automated web auditing platform: WCAG 2.2 (axe-core + WAVE), responsive viewports, images, broken links, Lighthouse, SEO, AI fixes, and HTML/JSON reports.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "web-auditor": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/server.ts",
+    "start": "node dist/server.js",
+    "audit": "tsx src/cli.ts",
+    "audit:prod": "node dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist reports/*.tmp"
+  },
+  "dependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "chrome-launcher": "^1.2.0",
+    "commander": "^12.1.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "lighthouse": "^12.4.0",
+    "playwright-core": "^1.50.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

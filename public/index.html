@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LensCheck — Automated WCAG 2.2, Performance &amp; SEO Audits</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Ccircle cx='14.5' cy='14.5' r='6.5' fill='none' stroke='%232DD4BF' stroke-width='2.4'/%3E%3Cpath d='M19.5 19.5L24 24' stroke='%232DD4BF' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M12 14.7l1.8 1.8 3.6-3.8' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <meta name="description" content="LensCheck automates WCAG 2.2 accessibility (axe-core & WAVE), desktop/tablet/mobile viewport captures, image optimization checks, broken link detection, Lighthouse performance, SEO, AI fixes, and HTML/JSON reports." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <div class="ambient-wash" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand" id="brandHome" aria-label="LensCheck home">
+        <svg class="brand-mark" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="#0F172A" />
+          <circle cx="14.5" cy="14.5" r="6.5" stroke="#2DD4BF" stroke-width="2.4" />
+          <path d="M19.5 19.5L24 24" stroke="#2DD4BF" stroke-width="2.4" stroke-linecap="round" />
+          <path d="M12 14.7L13.8 16.5L17.4 12.7" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">LensCheck</span>
+          <span class="brand-sub">WCAG 2.2 · Performance · AI</span>
+        </div>
+      </a>
+
+      <div class="topbar-actions">
+        <div class="status-chips" id="integrationChips" aria-label="Integration status">
+          <span class="chip" id="chipWave"><span class="status-dot"></span><span>WAVE: Checking…</span></span>
+          <span class="chip" id="chipAi"><span class="status-dot"></span><span>AI: Checking…</span></span>
+        </div>
+        <button type="button" class="btn btn-ghost" id="openHistoryBtn" aria-expanded="false" aria-controls="historyDrawer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M3 3v5h5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>History</span>
+          <span class="history-count tabular" id="historyCount">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <!-- Launcher / Hero -->
+    <section class="launcher enter-up" id="launcherSection" aria-labelledby="launcher-heading">
+      <div class="launcher-copy">
+        <h1 id="launcher-heading" class="page-title">Clarity for every URL you ship.</h1>
+        <p class="page-subtitle">Run automated WCAG 2.2 accessibility scans, desktop/tablet/mobile UI captures, image &amp; link audits, Lighthouse vitals, SEO checks, and AI-guided code fixes in one pass.</p>
+      </div>
+
+      <form id="auditForm" class="audit-form" novalidate>
+        <div class="url-row">
+          <label for="urlInput" class="sr-only">Website URL to audit</label>
+          <div class="url-input-wrap">
+            <svg class="url-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+            </svg>
+            <input
+              id="urlInput"
+              name="url"
+              type="url"
+              placeholder="https://example.com"
+              autocomplete="url"
+              required
+              class="url-input"
+            />
+          </div>
+          <button type="submit" id="startAuditBtn" class="btn btn-primary btn-lg">
+            <span class="btn-label">Run Audit</span>
+            <svg class="btn-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="form-footer">
+          <button type="button" id="toggleOptionsBtn" class="text-btn" aria-expanded="false" aria-controls="advancedOptions">
+            <span>Audit options</span>
+            <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <span class="form-error" id="formError" role="alert"></span>
+        </div>
+
+        <div id="advancedOptions" class="accordion" data-open="false" aria-hidden="true">
+          <div class="accordion-inner">
+            <div class="options-panel">
+              <label class="checkbox-item">
+                <input type="checkbox" id="optLighthouse" checked />
+                <span>Lighthouse performance</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="optViewports" checked />
+                <span>Desktop / Tablet / Mobile</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="optImages" checked />
+                <span>Images &amp; alt check</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="optLinks" checked />
+                <span>Links &amp; network</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="optSeo" checked />
+                <span>Basic SEO checks</span>
+              </label>
+              <label class="checkbox-item">
+                <input type="checkbox" id="optAi" checked />
+                <span>AI explanations &amp; fixes</span>
+              </label>
+              <label class="max-links-item" for="optMaxLinks">
+                <span>Max links</span>
+                <input type="number" id="optMaxLinks" min="5" max="150" value="40" class="num-input tabular" />
+              </label>
+            </div>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <!-- Live Progress Section -->
+    <section id="progressSection" class="card progress-card enter-up" hidden aria-live="polite">
+      <div class="progress-head">
+        <div>
+          <div class="eyebrow">Live Scan</div>
+          <h2 class="section-title progress-title">Auditing <span class="mono" id="progressUrl"></span></h2>
+          <p class="progress-sub" id="progressMessage">Preparing audit pipeline…</p>
+        </div>
+        <div class="progress-pct tabular" id="progressPct">0%</div>
+      </div>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <ul class="stage-list" id="stageList"></ul>
+    </section>
+
+    <!-- Empty State Capabilities -->
+    <section id="emptyState" class="empty-grid" aria-label="Audit capabilities">
+      <article class="cap-card enter-up" style="--delay:60ms">
+        <div class="cap-index mono">01</div>
+        <h2>WCAG 2.2 Accessibility</h2>
+        <p>Combines <code>axe-core</code> A/AA rules with WebAIM WAVE API (or built-in DOM heuristic checks) to catch contrast, ARIA, target-size, and semantic issues.</p>
+      </article>
+      <article class="cap-card enter-up" style="--delay:120ms">
+        <div class="cap-index mono">02</div>
+        <h2>Multi-Viewport UI</h2>
+        <p>Captures Desktop (1440×900), Tablet (768×1024), and Mobile (390×844) inside device frames with overflow, tap-target, and text-legibility checks.</p>
+      </article>
+      <article class="cap-card enter-up" style="--delay:180ms">
+        <div class="cap-index mono">03</div>
+        <h2>Images, Links &amp; Speed</h2>
+        <p>Measures intrinsic vs rendered image sizes, WebP/AVIF savings, missing alt tags, broken HTTP links, failed network requests, and Lighthouse vitals.</p>
+      </article>
+      <article class="cap-card enter-up" style="--delay:240ms">
+        <div class="cap-index mono">04</div>
+        <h2>AI Fixes &amp; Exports</h2>
+        <p>Translates raw errors into clear root-cause explanations and copyable code snippets via Gemini AI (or built-in rules) with HTML and JSON exports.</p>
+      </article>
+    </section>
+
+    <!-- Loaded Report View -->
+    <section id="reportSection" hidden aria-label="Audit report">
+      <div class="card report-banner enter-up">
+        <div class="banner-info">
+          <div class="eyebrow">Audit Report</div>
+          <h2 class="banner-title" id="reportTitle"></h2>
+          <div class="banner-meta">
+            <a id="reportUrlLink" href="#" target="_blank" rel="noopener noreferrer" class="mono"></a>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span id="reportTimestamp"></span>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span id="reportDuration" class="tabular"></span>
+          </div>
+        </div>
+
+        <div class="banner-right">
+          <div class="overall-widget">
+            <div class="svg-ring-wrap" id="overallRingWrap">
+              <svg class="svg-ring" viewBox="0 0 80 80" width="76" height="76" aria-hidden="true">
+                <circle class="svg-ring-track" cx="40" cy="40" r="33" />
+                <circle class="svg-ring-fill" id="overallRingCircle" cx="40" cy="40" r="33" />
+              </svg>
+              <span class="svg-ring-val tabular" id="overallScoreVal">0</span>
+            </div>
+            <div class="overall-text">
+              <span class="overall-label">Grade</span>
+              <span class="overall-grade" id="overallGradeVal">—</span>
+              <span class="overall-sub" id="overallIssuesText"></span>
+            </div>
+          </div>
+
+          <div class="export-actions">
+            <a id="exportHtmlBtn" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Open HTML</a>
+            <a id="downloadHtmlBtn" class="btn btn-secondary" href="#" download>Download</a>
+            <a id="exportJsonBtn" class="btn btn-primary" href="#" download>Export JSON</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabs-shell">
+        <div class="tabs-bar" role="tablist" aria-label="Audit report categories" id="reportTabs"></div>
+      </div>
+
+      <div id="tabContent" class="tab-content" role="tabpanel"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <span><strong>LensCheck</strong> — Automated web quality, accessibility &amp; performance auditing.</span>
+      <span class="mono footer-meta">WCAG 2.2 · axe-core · WAVE · Lighthouse</span>
+    </div>
+  </footer>
+
+  <!-- Slide-over History Drawer -->
+  <div id="drawerBackdrop" class="drawer-backdrop" data-open="false" hidden></div>
+  <aside id="historyDrawer" class="drawer" data-open="false" aria-label="Recent audit history" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <div class="eyebrow">Saved Runs</div>
+        <h2 class="section-title" style="margin:0;">Recent Audits</h2>
+      </div>
+      <button type="button" class="btn btn-ghost" id="closeHistoryBtn" aria-label="Close history panel">Close</button>
+    </div>
+    <div id="historyList" class="history-list"></div>
+  </aside>
+
+  <!-- Screenshot Lightbox Modal -->
+  <div id="lightbox" class="lightbox" data-open="false" hidden role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
+    <div class="lightbox-backdrop" id="lightboxCloseBackdrop"></div>
+    <div class="lightbox-panel">
+      <div class="lightbox-head">
+        <strong id="lightboxTitle">Viewport Screenshot</strong>
+        <button type="button" class="btn btn-ghost" id="lightboxCloseBtn">Close</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightboxImg" src="" alt="Expanded viewport screenshot" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
