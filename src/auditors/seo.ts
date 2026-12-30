@@ -1,22 +1,36 @@
 import type { Page } from 'playwright-core';
 import type { SeoAuditResult, SeoCheckItem } from '../types.js';
 import { clampScore } from '../utils/scoring.js';
-import { safeOrigin, truncateText } from '../utils/url.js';
+import { safeFetch, safeOrigin, truncateText } from '../utils/url.js';
 
-async function checkFileStatus(url: string): Promise<number | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+export interface SeoAuditOptions {
+  allowPrivateUrls?: boolean;
+  allowedHosts?: string[];
+  signal?: AbortSignal;
+}
+
+async function checkFileStatus(url: string, options: SeoAuditOptions): Promise<number | null> {
   try {
-    const res = await fetch(url, { method: 'GET', redirect: 'follow', signal: controller.signal });
+    const res = await safeFetch(url, {
+      method: 'GET',
+      timeoutMs: 5000,
+      maxRedirects: 3,
+      maxBodyBytes: 1024, // only need HTTP status, avoid buffering large sitemaps
+      allowPrivate: options.allowPrivateUrls ?? false,
+      allowedHosts: options.allowedHosts,
+      signal: options.signal,
+    });
     return res.status;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResult> {
+export async function runSeoAudit(
+  page: Page,
+  url: string,
+  options: SeoAuditOptions = {}
+): Promise<SeoAuditResult> {
   const origin = safeOrigin(url);
 
   const data = await page.evaluate(() => {
@@ -100,60 +114,65 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
 
   const [robotsTxtStatus, sitemapXmlStatus] = origin
     ? await Promise.all([
-        checkFileStatus(`${origin}/robots.txt`),
-        checkFileStatus(`${origin}/sitemap.xml`),
+        checkFileStatus(`${origin}/robots.txt`, options),
+        checkFileStatus(`${origin}/sitemap.xml`, options),
       ])
     : [null, null];
 
   const checks: SeoCheckItem[] = [];
 
-  // Title
+  // Title (length is guidance only, not a strict standard)
   if (!data.title) {
     checks.push({
       id: 'seo-title',
-      label: 'Title tag',
+      label: 'Page title',
       status: 'fail',
+      classification: 'error',
       value: null,
-      recommendation: 'Add a unique, descriptive <title> between 30 and 60 characters.',
+      recommendation: 'Add a unique, descriptive <title> element describing the page topic.',
       category: 'meta',
     });
   } else if (data.title.length < 25 || data.title.length > 65) {
     checks.push({
       id: 'seo-title',
-      label: 'Title tag length',
+      label: 'Page title',
       status: 'warn',
+      classification: 'opportunity',
       value: `${data.title} (${data.title.length} chars)`,
-      recommendation: 'Ideal title length is 30–60 characters so it does not truncate in search snippets.',
+      recommendation: 'Title is present. Character length (~30–60 chars) is a display guideline rather than a strict standard; confirm it reads clearly in search snippets without losing key terms.',
       category: 'meta',
     });
   } else {
     checks.push({
       id: 'seo-title',
-      label: 'Title tag',
+      label: 'Page title',
       status: 'pass',
+      classification: 'pass',
       value: `${data.title} (${data.title.length} chars)`,
-      recommendation: 'Title length is well-balanced for search results.',
+      recommendation: 'Page title is present and concise for typical search snippet widths.',
       category: 'meta',
     });
   }
 
-  // Meta Description
+  // Meta Description (length is an optimization guideline, not a strict standard)
   if (!data.metaDescription) {
     checks.push({
       id: 'seo-description',
       label: 'Meta description',
-      status: 'fail',
+      status: 'warn',
+      classification: 'opportunity',
       value: null,
-      recommendation: 'Add a compelling <meta name="description"> (120–160 chars) to improve search click-through rate.',
+      recommendation: 'Add a concise <meta name="description"> summarizing the page. Search engines may rewrite snippets, so this is an optimization opportunity rather than a strict error.',
       category: 'meta',
     });
   } else if (data.metaDescription.length < 70 || data.metaDescription.length > 170) {
     checks.push({
       id: 'seo-description',
-      label: 'Meta description length',
+      label: 'Meta description',
       status: 'warn',
+      classification: 'opportunity',
       value: `${truncateText(data.metaDescription, 120)} (${data.metaDescription.length} chars)`,
-      recommendation: 'Aim for 120–160 characters for optimal SERP snippet display.',
+      recommendation: 'Meta description is present. Length (~120–160 chars) is a loose display guideline, not a strict ranking rule; review clarity and relevance.',
       category: 'meta',
     });
   } else {
@@ -161,36 +180,40 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
       id: 'seo-description',
       label: 'Meta description',
       status: 'pass',
+      classification: 'pass',
       value: `${truncateText(data.metaDescription, 120)} (${data.metaDescription.length} chars)`,
-      recommendation: 'Meta description length looks good.',
+      recommendation: 'Meta description is present and reads comfortably for typical snippets.',
       category: 'meta',
     });
   }
 
-  // H1
+  // H1 (multiple H1s are valid in HTML5 and NOT automatically failed)
   if (data.h1Count === 0) {
     checks.push({
       id: 'seo-h1',
-      label: 'Primary H1 heading',
-      status: 'fail',
+      label: 'Heading structure (H1)',
+      status: 'warn',
+      classification: 'warning',
       value: '0 found',
-      recommendation: 'Include a single descriptive <h1> summarizing the main topic of the page.',
+      recommendation: 'Consider adding a descriptive <h1> summarizing the main page topic for readers and assistive technology.',
       category: 'content',
     });
   } else if (data.h1Count > 1) {
     checks.push({
       id: 'seo-h1',
-      label: 'Primary H1 heading',
+      label: 'Heading structure (H1)',
       status: 'warn',
+      classification: 'opportunity',
       value: `${data.h1Count} found`,
-      recommendation: 'Prefer a single primary <h1> per page for clear content hierarchy.',
+      recommendation: 'Multiple <h1> elements are not an automatic SEO failure. Review whether each represents a distinct major section or whether demoting secondary headings improves clarity.',
       category: 'content',
     });
   } else {
     checks.push({
       id: 'seo-h1',
-      label: 'Primary H1 heading',
+      label: 'Heading structure (H1)',
       status: 'pass',
+      classification: 'pass',
       value: data.h1Texts[0] || '1 found',
       recommendation: 'Page has a single clear <h1> heading.',
       category: 'content',
@@ -209,10 +232,13 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
     id: 'seo-headings',
     label: 'Heading hierarchy',
     status: skippedLevels ? 'warn' : data.headingOutline.length > 0 ? 'pass' : 'warn',
+    classification: skippedLevels ? 'warning' : data.headingOutline.length > 0 ? 'pass' : 'warning',
     value: skippedLevels ? 'Skipped heading level detected' : `${data.headingOutline.length} headings found`,
     recommendation: skippedLevels
-      ? 'Avoid skipping levels (e.g., jumping from <h2> directly to <h4>).'
-      : 'Heading hierarchy follows sequential nesting.',
+      ? 'Avoid skipping heading levels (e.g., jumping from <h2> directly to <h4>) to keep document outline navigation clear.'
+      : data.headingOutline.length > 0
+        ? 'Heading hierarchy follows sequential nesting.'
+        : 'Add structured headings (<h2>, <h3>) to organize page content.',
     category: 'content',
   });
 
@@ -221,30 +247,33 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
     id: 'seo-canonical',
     label: 'Canonical URL',
     status: data.canonicalUrl ? 'pass' : 'warn',
+    classification: data.canonicalUrl ? 'pass' : 'opportunity',
     value: data.canonicalUrl,
     recommendation: data.canonicalUrl
-      ? 'Canonical link tag helps prevent duplicate content issues.'
-      : 'Add <link rel="canonical" href="..."> to designate the preferred URL.',
+      ? 'Canonical link tag helps clarify the preferred URL for search engines.'
+      : 'Consider adding <link rel="canonical" href="..."> to consolidate duplicate URLs or query parameters.',
     category: 'technical',
   });
 
   // HTML lang
   checks.push({
     id: 'seo-lang',
-    label: 'HTML lang attribute',
+    label: 'HTML language',
     status: data.lang ? 'pass' : 'fail',
+    classification: data.lang ? 'pass' : 'error',
     value: data.lang,
     recommendation: data.lang
       ? 'Document language is properly declared.'
-      : 'Add a lang attribute on <html> (e.g., <html lang="en">).',
+      : 'Add a valid BCP 47 lang attribute on <html> (e.g., <html lang="en">).',
     category: 'technical',
   });
 
   // Viewport meta
   checks.push({
     id: 'seo-viewport',
-    label: 'Mobile viewport meta',
+    label: 'Viewport meta',
     status: data.viewport ? 'pass' : 'fail',
+    classification: data.viewport ? 'pass' : 'error',
     value: data.viewport,
     recommendation: data.viewport
       ? 'Viewport meta tag is configured for responsive rendering.'
@@ -256,39 +285,42 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
   const hasNoindex = data.robots ? /noindex/i.test(data.robots) : false;
   checks.push({
     id: 'seo-robots-meta',
-    label: 'Indexability (robots meta)',
+    label: 'Robots directives',
     status: hasNoindex ? 'warn' : 'pass',
+    classification: hasNoindex ? 'warning' : 'pass',
     value: data.robots || 'Indexable (default)',
     recommendation: hasNoindex
-      ? 'Page contains noindex directive — verify this is intentional for production.'
-      : 'Page is allowed to be indexed by search engines.',
+      ? 'Page contains a noindex directive — verify this is intentional for production.'
+      : 'Page allows search engine indexing.',
     category: 'technical',
   });
 
-  // Open Graph
+  // Open Graph (missing social metadata is an opportunity, NOT a critical SEO failure)
   const ogKeys = ['og:title', 'og:description', 'og:image'].filter((k) => Boolean(data.openGraph[k]));
   checks.push({
     id: 'seo-og',
-    label: 'Open Graph tags',
-    status: ogKeys.length === 3 ? 'pass' : ogKeys.length > 0 ? 'warn' : 'fail',
-    value: ogKeys.length ? `${ogKeys.join(', ')} (${ogKeys.length}/3)` : 'Missing',
+    label: 'Open Graph',
+    status: ogKeys.length === 3 ? 'pass' : 'warn',
+    classification: ogKeys.length === 3 ? 'pass' : 'opportunity',
+    value: ogKeys.length ? `${ogKeys.join(', ')} (${ogKeys.length}/3)` : 'Missing (optional social metadata)',
     recommendation:
       ogKeys.length === 3
         ? 'Core Open Graph metadata is ready for social sharing.'
-        : 'Add og:title, og:description, and og:image tags for rich link previews.',
+        : 'Missing Open Graph tags are not a critical SEO failure. Add og:title, og:description, and og:image for richer social previews.',
     category: 'social',
   });
 
-  // Twitter Card
+  // Twitter / X metadata (opportunity, NOT a critical SEO failure)
   const hasTwitter = Boolean(data.twitterCard['twitter:card']);
   checks.push({
     id: 'seo-twitter',
-    label: 'Twitter / X Card',
+    label: 'Twitter / X metadata',
     status: hasTwitter ? 'pass' : 'warn',
-    value: data.twitterCard['twitter:card'] || 'Missing',
+    classification: hasTwitter ? 'pass' : 'opportunity',
+    value: data.twitterCard['twitter:card'] || 'Missing (optional social metadata)',
     recommendation: hasTwitter
-      ? 'Twitter card meta tag is configured.'
-      : 'Add <meta name="twitter:card" content="summary_large_image"> for richer X/Twitter previews.',
+      ? 'Twitter/X card meta tag is configured.'
+      : 'Optional: add <meta name="twitter:card" content="summary_large_image"> to enhance link previews on X.',
     category: 'social',
   });
 
@@ -297,10 +329,11 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
     id: 'seo-favicon',
     label: 'Favicon',
     status: data.hasFavicon ? 'pass' : 'warn',
+    classification: data.hasFavicon ? 'pass' : 'opportunity',
     value: data.hasFavicon ? 'Present' : 'Not detected',
     recommendation: data.hasFavicon
       ? 'Favicon link tag detected.'
-      : 'Add a <link rel="icon"> so browsers and search results display your brand icon.',
+      : 'Optional: add a <link rel="icon"> so browsers and search results display your brand icon.',
     category: 'technical',
   });
 
@@ -309,11 +342,12 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
     id: 'seo-schema',
     label: 'Structured data (JSON-LD)',
     status: data.structuredDataTypes.length > 0 ? 'pass' : 'warn',
+    classification: data.structuredDataTypes.length > 0 ? 'pass' : 'opportunity',
     value: data.structuredDataTypes.length ? data.structuredDataTypes.join(', ') : 'None found',
     recommendation:
       data.structuredDataTypes.length > 0
         ? 'JSON-LD schema markup detected for rich search features.'
-        : 'Consider adding schema.org JSON-LD markup (e.g., Organization, Article, Product).',
+        : 'Optimization opportunity: consider adding schema.org JSON-LD markup (e.g., Organization, Article, Product) where relevant.',
     category: 'technical',
   });
 
@@ -322,40 +356,56 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
     id: 'seo-robots-txt',
     label: 'robots.txt',
     status: robotsTxtStatus === 200 ? 'pass' : 'warn',
+    classification: robotsTxtStatus === 200 ? 'pass' : 'warning',
     value: robotsTxtStatus ? `HTTP ${robotsTxtStatus}` : 'Unreachable',
     recommendation:
       robotsTxtStatus === 200
         ? 'robots.txt is accessible.'
-        : 'Provide a /robots.txt file to guide search engine crawlers.',
+        : 'Verify whether /robots.txt is accessible to guide search engine crawlers.',
     category: 'technical',
   });
 
   checks.push({
     id: 'seo-sitemap',
-    label: 'sitemap.xml',
+    label: 'Sitemap',
     status: sitemapXmlStatus === 200 ? 'pass' : 'warn',
+    classification: sitemapXmlStatus === 200 ? 'pass' : 'opportunity',
     value: sitemapXmlStatus ? `HTTP ${sitemapXmlStatus}` : 'Unreachable',
     recommendation:
       sitemapXmlStatus === 200
         ? 'sitemap.xml is accessible.'
-        : 'Publish an XML sitemap at /sitemap.xml to help search engines discover URLs.',
+        : 'Consider publishing an XML sitemap at /sitemap.xml (or referencing it in robots.txt) to help crawlers discover URLs.',
     category: 'technical',
   });
 
-  // Word count
+  // Word count (contextual note only)
   checks.push({
     id: 'seo-word-count',
     label: 'Visible text volume',
     status: data.wordCount >= 150 ? 'pass' : 'warn',
+    classification: data.wordCount >= 150 ? 'pass' : 'opportunity',
     value: `${data.wordCount} words`,
     recommendation:
       data.wordCount >= 150
         ? 'Page contains substantial readable content.'
-        : 'Thin content (< 150 words) may rank poorly; ensure core topic is well-explained.',
+        : 'Low visible word count may suit utility/app pages; for editorial pages, verify the core topic is clearly explained.',
     category: 'content',
   });
 
-  const points = checks.reduce((sum, c) => sum + (c.status === 'pass' ? 1 : c.status === 'warn' ? 0.55 : 0), 0);
+  const classificationCounts = {
+    error: checks.filter((c) => c.classification === 'error').length,
+    warning: checks.filter((c) => c.classification === 'warning').length,
+    opportunity: checks.filter((c) => c.classification === 'opportunity').length,
+    pass: checks.filter((c) => c.classification === 'pass').length,
+  };
+
+  // Errors weigh heaviest; warnings moderately; optional opportunities lightly
+  const points = checks.reduce((sum, c) => {
+    if (c.classification === 'pass') return sum + 1;
+    if (c.classification === 'opportunity') return sum + 0.8;
+    if (c.classification === 'warning') return sum + 0.5;
+    return sum;
+  }, 0);
   const score = clampScore((points / checks.length) * 100);
 
   return {
@@ -374,6 +424,7 @@ export async function runSeoAudit(page: Page, url: string): Promise<SeoAuditResu
     robotsTxtStatus,
     sitemapXmlStatus,
     wordCount: data.wordCount,
+    classificationCounts,
     checks,
     score,
   };

@@ -1,9 +1,16 @@
 import lighthouse from 'lighthouse';
 import * as chromeLauncher from 'chrome-launcher';
 import type { LighthouseAuditResult, LighthouseMetric, LighthouseOpportunity } from '../types.js';
-import { detectChromeExecutable } from '../utils/browser.js';
+import { detectChromeExecutable, getHardenedChromeFlags } from '../utils/browser.js';
 import { clampScore } from '../utils/scoring.js';
-import { truncateText } from '../utils/url.js';
+import { assertSafeTargetUrl, truncateText } from '../utils/url.js';
+
+export interface LighthouseAuditOptions {
+  allowPrivateUrls?: boolean;
+  allowedHosts?: string[];
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
 
 const CORE_METRIC_IDS = [
   'first-contentful-paint',
@@ -20,27 +27,40 @@ function toHundred(score: number | null | undefined): number | null {
   return Math.round(score * 100);
 }
 
-export async function runLighthouseAudit(url: string): Promise<LighthouseAuditResult> {
+export async function runLighthouseAudit(
+  url: string,
+  options: LighthouseAuditOptions = {}
+): Promise<LighthouseAuditResult> {
+  if (options.signal?.aborted) {
+    throw new Error('Lighthouse audit cancelled before launch.');
+  }
+
+  // Re-validate DNS & SSRF immediately prior to launching Chromium for Lighthouse.
+  // Note: full subresource DNS-rebinding defense for Lighthouse requires container/VPC egress rules.
+  await assertSafeTargetUrl(url, {
+    allowPrivate: options.allowPrivateUrls ?? false,
+    allowedHosts: options.allowedHosts,
+  });
+
+  const timeoutMs = Math.max(10000, Math.min(options.timeoutMs ?? 60000, 90000));
   const chromePath = detectChromeExecutable();
   const launched = await chromeLauncher.launch({
     chromePath,
-    chromeFlags: [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-gpu',
-      '--ignore-certificate-errors',
-    ],
+    chromeFlags: getHardenedChromeFlags(true),
   });
 
+  let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
+
   try {
-    const runnerResult = await lighthouse(url, {
+    const runPromise = lighthouse(url, {
       port: launched.port,
       output: 'json',
       logLevel: 'error',
       onlyCategories: ['performance', 'accessibility', 'best-practices', 'seo'],
       formFactor: 'desktop',
+      maxWaitForLoad: Math.min(timeoutMs, 45000),
+      maxWaitForFcp: Math.min(timeoutMs, 30000),
       screenEmulation: {
         mobile: false,
         width: 1350,
@@ -50,6 +70,18 @@ export async function runLighthouseAudit(url: string): Promise<LighthouseAuditRe
       },
       throttlingMethod: 'provided',
     });
+
+    const guardPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`Lighthouse timed out after ${Math.round(timeoutMs / 1000)}s.`));
+      }, timeoutMs);
+      if (options.signal) {
+        onAbort = () => reject(new Error('Lighthouse audit cancelled.'));
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
+
+    const runnerResult = await Promise.race([runPromise, guardPromise]);
 
     if (!runnerResult || !runnerResult.lhr) {
       throw new Error('Lighthouse returned an empty report.');
@@ -115,9 +147,11 @@ export async function runLighthouseAudit(url: string): Promise<LighthouseAuditRe
       metrics,
       opportunities: opportunities.slice(0, 12),
       diagnostics: diagnostics.slice(0, 12),
-      score: clampScore(scores.performance ?? 0),
+      score: scores.performance !== null ? clampScore(scores.performance) : null,
     };
   } finally {
+    if (timer) clearTimeout(timer);
+    if (onAbort && options.signal) options.signal.removeEventListener('abort', onAbort);
     await launched.kill();
   }
 }
