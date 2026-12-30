@@ -1,7 +1,7 @@
 import type { Page } from 'playwright-core';
 import type { WaveAuditResult, WaveItem } from '../types.js';
 import { clampScore } from '../utils/scoring.js';
-import { isLocalOrPrivateUrl } from '../utils/url.js';
+import { assertSafeTargetUrl, isLocalOrPrivateUrl } from '../utils/url.js';
 
 interface WaveApiCategory {
   count?: number;
@@ -33,13 +33,18 @@ function scoreFromSummary(summary: WaveAuditResult['summary']): number {
   return clampScore(100 - penalty);
 }
 
-async function runWaveApi(url: string, apiKey: string): Promise<WaveAuditResult> {
+async function runWaveApi(url: string, apiKey: string, externalSignal?: AbortSignal): Promise<WaveAuditResult> {
   const endpoint = new URL('https://wave.webaim.org/api/request');
   endpoint.searchParams.set('key', apiKey);
   endpoint.searchParams.set('url', url);
   endpoint.searchParams.set('reporttype', '4');
 
   const controller = new AbortController();
+  const onAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) onAbort();
+    else externalSignal.addEventListener('abort', onAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
     const res = await fetch(endpoint.toString(), { signal: controller.signal });
@@ -89,18 +94,24 @@ async function runWaveApi(url: string, apiKey: string): Promise<WaveAuditResult>
     return {
       tool: 'wave',
       source: 'wave-api',
-      note: 'Scanned using official WebAIM WAVE API (reporttype=4).',
+      label: 'WebAIM WAVE API',
+      note: 'Scanned using the official WebAIM WAVE API (reporttype=4).',
       summary,
       items,
       score: scoreFromSummary(summary),
     };
   } finally {
     clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener('abort', onAbort);
   }
 }
 
-async function runWaveHeuristicFallback(page: Page, reason: string): Promise<WaveAuditResult> {
-  const result = await page.evaluate(() => {
+async function runWaveHeuristicFallback(
+  page: Page,
+  reason: string,
+  wcagVersion: '2.0' | '2.1' | '2.2' = '2.2'
+): Promise<WaveAuditResult> {
+  const result = await page.evaluate((activeWcagVersion: string) => {
     const items: Array<{
       id: string;
       category: 'error' | 'contrast' | 'alert' | 'feature' | 'structural' | 'aria';
@@ -268,14 +279,25 @@ async function runWaveHeuristicFallback(page: Page, reason: string): Promise<Wav
     });
     const dupIds = Array.from(idMap.entries()).filter(([, c]) => c > 1);
     if (dupIds.length > 0) {
-      items.push({
-        id: 'aria_dup_id',
-        category: 'error',
-        description: 'Duplicate element IDs detected',
-        count: dupIds.length,
-        details: dupIds.slice(0, 6).map(([id, c]) => `#${id} (${c}x)`).join(', '),
-        wcagHint: 'WCAG 4.1.1 / 1.3.1',
-      });
+      if (activeWcagVersion === '2.2') {
+        items.push({
+          id: 'aria_dup_id_review',
+          category: 'alert',
+          description: 'Duplicate element IDs detected (review for SC 4.1.2 / ARIA references)',
+          count: dupIds.length,
+          details: `WCAG 2.2 removed SC 4.1.1 (Parsing); verify no label or ARIA IDREF breaks. Found: ${dupIds.slice(0, 6).map(([id, c]) => `#${id} (${c}x)`).join(', ')}`,
+          wcagHint: 'WCAG 4.1.2 (SC 4.1.1 removed in 2.2)',
+        });
+      } else {
+        items.push({
+          id: 'aria_dup_id',
+          category: 'error',
+          description: 'Duplicate element IDs detected',
+          count: dupIds.length,
+          details: dupIds.slice(0, 6).map(([id, c]) => `#${id} (${c}x)`).join(', '),
+          wcagHint: 'WCAG 4.1.1 / 1.3.1',
+        });
+      }
     }
 
     const brokenAriaRefs: Element[] = [];
@@ -368,11 +390,12 @@ async function runWaveHeuristicFallback(page: Page, reason: string): Promise<Wav
     };
 
     return { items, summary };
-  });
+  }, wcagVersion);
 
   return {
     tool: 'wave',
     source: 'wave-heuristic-fallback',
+    label: 'SitePulse Supplemental Accessibility Checks',
     note: reason,
     summary: result.summary,
     items: result.items,
@@ -380,24 +403,44 @@ async function runWaveHeuristicFallback(page: Page, reason: string): Promise<Wav
   };
 }
 
-export async function runWaveAudit(page: Page, url: string, apiKey?: string): Promise<WaveAuditResult> {
+export interface WaveAuditOptions {
+  allowPrivateUrls?: boolean;
+  allowedHosts?: string[];
+  signal?: AbortSignal;
+}
+
+export async function runWaveAudit(
+  page: Page,
+  url: string,
+  apiKey?: string,
+  wcagVersion: '2.0' | '2.1' | '2.2' = '2.2',
+  options: WaveAuditOptions = {}
+): Promise<WaveAuditResult> {
   const effectiveKey = (apiKey ?? process.env.WAVE_API_KEY ?? '').trim();
 
   if (effectiveKey && !isLocalOrPrivateUrl(url)) {
     try {
-      return await runWaveApi(url, effectiveKey);
+      await assertSafeTargetUrl(url, {
+        allowPrivate: false,
+        allowedHosts: options.allowedHosts,
+      });
+      return await runWaveApi(url, effectiveKey, options.signal);
     } catch (err) {
+      if (options.signal?.aborted) {
+        throw err instanceof Error ? err : new Error('WAVE audit cancelled');
+      }
       const msg = err instanceof Error ? err.message : String(err);
       return runWaveHeuristicFallback(
         page,
-        `WAVE API call failed (${msg}); ran built-in Playwright WAVE-style heuristic checks instead.`
+        `WebAIM WAVE API unavailable (${msg}); ran SitePulse Supplemental Accessibility Checks instead (these are custom heuristics, not official WAVE results).`,
+        wcagVersion
       );
     }
   }
 
   const reason = effectiveKey
-    ? 'Target URL is local/private and unreachable by WebAIM WAVE API; ran built-in Playwright WAVE-style heuristic checks.'
-    : 'WAVE_API_KEY not configured; ran built-in Playwright WAVE-style heuristic checks. Set WAVE_API_KEY to use the official WebAIM WAVE API.';
+    ? 'Target URL is local/private and unreachable by WebAIM WAVE API; ran SitePulse Supplemental Accessibility Checks (custom heuristics, not official WAVE results).'
+    : 'No WAVE_API_KEY configured; ran SitePulse Supplemental Accessibility Checks (custom heuristics, not official WAVE results). WebAIM WAVE API is optional.';
 
-  return runWaveHeuristicFallback(page, reason);
+  return runWaveHeuristicFallback(page, reason, wcagVersion);
 }

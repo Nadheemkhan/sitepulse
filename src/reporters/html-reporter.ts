@@ -1,4 +1,5 @@
 import type { AuditReport } from '../types.js';
+import { safeHref } from '../utils/url.js';
 
 function esc(value: unknown): string {
   return String(value ?? '')
@@ -10,19 +11,25 @@ function esc(value: unknown): string {
 }
 
 function safeJsonForScript(obj: unknown): string {
-  return JSON.stringify(obj).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return JSON.stringify(obj)
+    .replace(/&/g, '\\u0026')
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export function renderHtmlReport(report: AuditReport): string {
   const reportDataJson = safeJsonForScript(report);
   const ringCircumference = 2 * Math.PI * 33;
-  const ringColor = report.overallScore >= 85 ? '#10b981' : report.overallScore >= 60 ? '#f59e0b' : '#ef4444';
+  const ringColor = report.overallScore === null ? '#94a3b8' : report.overallScore >= 85 ? '#10b981' : report.overallScore >= 60 ? '#f59e0b' : '#ef4444';
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none';" />
   <title>SitePulse Report — ${esc(report.pageTitle)}</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Ccircle cx='14.5' cy='14.5' r='6.5' fill='none' stroke='%232DD4BF' stroke-width='2.4'/%3E%3Cpath d='M19.5 19.5L24 24' stroke='%232DD4BF' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M12 14.7l1.8 1.8 3.6-3.8' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -203,6 +210,11 @@ export function renderHtmlReport(report: AuditReport): string {
     .device-pill { width: 42px; height: 5px; border-radius: 999px; background: #cbd5e1; margin: 0 auto; }
     .vp-shot { width: 100%; display: block; }
     .note { background: var(--primary-soft); border: 1px solid var(--primary-border); color: #115e59; padding: 10px 14px; border-radius: 9px; font-size: 13px; margin-bottom: 14px; }
+    .note-warn { background: var(--warn-bg); border-color: #fde68a; color: #92400e; }
+    .detail-panel { margin-top: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-subtle); padding: 10px 14px; }
+    .detail-panel summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--ink); }
+    .detail-list { margin: 8px 0 0; padding-left: 18px; color: var(--ink-secondary); font-size: 12.5px; display: grid; gap: 4px; }
+    .vp-reason { font-size: 11.5px; color: var(--ink-muted); margin: 3px 0 4px; }
     .metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
     .metric-box { border: 1px solid var(--border); border-radius: 9px; padding: 12px 14px; background: var(--surface-subtle); }
     .metric-label { font-size: 11px; text-transform: uppercase; color: var(--ink-muted); font-weight: 700; letter-spacing: 0.04em; }
@@ -255,13 +267,14 @@ export function renderHtmlReport(report: AuditReport): string {
         </div>
         <h1 class="url-title">${esc(report.pageTitle || report.url)}</h1>
         <div class="meta-row">
-          <a href="${esc(report.url)}" target="_blank" rel="noopener noreferrer" class="mono">${esc(report.url)}</a>
+          <a href="${esc(safeHref(report.url))}" target="_blank" rel="noopener noreferrer" class="mono">${esc(report.url)}</a>
           <span>·</span>
           <span>${esc(new Date(report.completedAt).toLocaleString())}</span>
           <span>·</span>
           <span class="tabular">${(report.durationMs / 1000).toFixed(1)}s</span>
           <span>·</span>
           <span class="tabular">${report.summary.totalIssues} issue(s) (${report.summary.criticalIssues} critical)</span>
+          ${report.scanConfig ? `<span>·</span><span>WCAG ${esc(report.scanConfig.wcagVersion)} ${esc(report.scanConfig.wcagLevel)} · ${esc(report.scanConfig.viewportMode)}</span>` : ''}
         </div>
       </div>
 
@@ -281,6 +294,7 @@ export function renderHtmlReport(report: AuditReport): string {
         </div>
         <div class="btn-row">
           <button class="action-btn" onclick="window.print()">Print / PDF</button>
+          <button class="action-btn" id="downloadCsvBtn">Download CSV</button>
           <button class="action-btn action-btn-primary" id="downloadJsonBtn">Download JSON</button>
         </div>
       </div>
@@ -289,7 +303,7 @@ export function renderHtmlReport(report: AuditReport): string {
     <nav class="tabs" id="tabNav" aria-label="Report sections"></nav>
     <main id="reportRoot"></main>
     <div id="printRoot" class="print-section"></div>
-    <footer class="report-footer">Generated by <strong>SitePulse</strong> · WCAG 2.2 · axe-core · WAVE · Lighthouse</footer>
+    <footer class="report-footer">Generated by <strong>SitePulse</strong> · Scores are proprietary quality indicators (not WCAG certification) · axe-core · Optional WAVE · Lighthouse</footer>
   </div>
 
   <div id="lightbox" class="lightbox" hidden onclick="this.hidden=true"><img id="lightboxImg" src="" alt="Expanded viewport capture" /></div>
@@ -298,17 +312,52 @@ export function renderHtmlReport(report: AuditReport): string {
   <script>
     const REPORT = ${reportDataJson};
     const CIRC = ${ringCircumference.toFixed(4)};
-    const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    const CATEGORY_LABELS = {
+      accessibility: 'Accessibility Compliance',
+      viewports: 'Responsive & Visual Quality',
+      viewport: 'Responsive & Visual Quality',
+      images: 'Media & Asset Quality',
+      links: 'Link Integrity & Network Health',
+      network: 'Link Integrity & Network Health',
+      seo: 'SEO Essentials',
+      performance: 'Performance & Core Web Vitals',
+    };
+    const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    const safeHref = (raw) => {
+      const str = String(raw ?? '').trim();
+      if (!str) return '#';
+      if (str.startsWith('#')) return str;
+      try {
+        const u = new URL(str);
+        return (u.protocol === 'http:' || u.protocol === 'https:') ? u.toString() : '#';
+      } catch {
+        return '#';
+      }
+    };
+    const formatEngineSource = (raw) => {
+      const norm = String(raw || '').toLowerCase();
+      if (norm === 'wave-api') return 'WebAIM WAVE API';
+      if (norm === 'wave-heuristic-fallback' || norm === 'wave-heuristic') return 'SitePulse Supplemental Accessibility Checks';
+      if (norm === 'axe' || norm === 'axe-core') return 'axe-core';
+      if (norm === 'lighthouse') return 'Lighthouse';
+      return raw || 'SitePulse';
+    };
     const scoreColor = (s) => s === null ? 'var(--ink-muted)' : s >= 85 ? 'var(--good)' : s >= 60 ? 'var(--warn)' : 'var(--bad)';
     const barColor = (s) => s === null ? '#cbd5e1' : s >= 85 ? 'var(--good-bar)' : s >= 60 ? 'var(--warn-bar)' : 'var(--bad-bar)';
-    const badgeClass = (sev) => ({critical:'badge-critical',serious:'badge-serious',moderate:'badge-moderate',minor:'badge-minor',info:'badge-info',pass:'badge-pass',warn:'badge-warn',fail:'badge-fail',good:'badge-good','needs-work':'badge-needs-work',poor:'badge-poor',skipped:'badge-skipped'}[sev] || 'badge-info');
+    const badgeClass = (sev) => ({critical:'badge-critical',serious:'badge-serious',moderate:'badge-moderate',minor:'badge-minor',info:'badge-info',informational:'badge-info',pass:'badge-pass',warn:'badge-warn',warning:'badge-warn',error:'badge-fail',fail:'badge-fail',opportunity:'badge-info',good:'badge-good','needs-work':'badge-needs-work',poor:'badge-poor',skipped:'badge-skipped',unavailable:'badge-skipped'}[String(sev||'').toLowerCase()] || 'badge-info');
 
     // Animate overall ring and score count-up
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      document.getElementById('overallRing').style.strokeDashoffset = String(CIRC * (1 - REPORT.overallScore / 100));
+      if (REPORT.overallScore !== null && Number.isFinite(REPORT.overallScore)) {
+        document.getElementById('overallRing').style.strokeDashoffset = String(CIRC * (1 - REPORT.overallScore / 100));
+      }
     }));
     (function countUp() {
       const node = document.getElementById('overallScoreNum');
+      if (REPORT.overallScore === null || !Number.isFinite(REPORT.overallScore)) {
+        node.textContent = 'N/A';
+        return;
+      }
       const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (reduce) { node.textContent = String(REPORT.overallScore); return; }
       const start = performance.now();
@@ -337,15 +386,50 @@ export function renderHtmlReport(report: AuditReport): string {
       a.click();
     });
 
+    document.getElementById('downloadCsvBtn').addEventListener('click', () => {
+      const cell = (v) => {
+        let s = String(v ?? '');
+        if (/^[=+\\-@\\t\\r]/.test(s)) s = "'" + s;
+        return '"' + s.replace(/"/g, '""') + '"';
+      };
+      const engineParts = [];
+      if (REPORT.engineVersions) {
+        engineParts.push('sitepulse=' + REPORT.engineVersions.sitepulse, 'node=' + REPORT.engineVersions.node);
+        if (REPORT.engineVersions.axeCore) engineParts.push('axe-core=' + REPORT.engineVersions.axeCore);
+        if (REPORT.engineVersions.lighthouse) engineParts.push('lighthouse=' + REPORT.engineVersions.lighthouse);
+        if (REPORT.engineVersions.wave) engineParts.push('wave=' + REPORT.engineVersions.wave);
+      }
+      const catsSummary = (REPORT.categoryScores || []).map(c => c.label + ': ' + (c.score === null ? (c.status === 'unavailable' ? 'N/A' : 'Skipped') : c.score)).join('; ');
+      const vpSummary = (REPORT.viewports?.viewports || []).map(v => v.label + ' [' + v.width + 'x' + v.height + ']').join('; ');
+      const errSummary = (REPORT.errors || []).map(e => e.module + ': ' + e.message).join(' | ');
+      const meta = [REPORT.id, REPORT.finalUrl || REPORT.url, REPORT.completedAt || REPORT.startedAt || '', REPORT.scanConfig?.wcagVersion || REPORT.accessibility?.axe?.wcagVersion || '', REPORT.scanConfig?.wcagLevel || REPORT.accessibility?.axe?.conformanceLevel || '', REPORT.scanConfig?.viewportMode || REPORT.viewports?.mode || '', vpSummary, catsSummary, engineParts.join('; ')];
+      const headers = ['Report ID','Scanned URL','Scan Timestamp','WCAG Version','WCAG Level','Testing Mode','Viewports Tested','Audit Categories','Engine Versions','Finding ID','Category','Severity','Status','Confidence','Rule ID','Engine Source','Title','Description','Selector','Evidence','WCAG Criteria','Viewport','Affected Nodes','Requires Manual Review','Suggested Fix','Scan Errors'];
+      const rows = [headers.map(cell).join(',')];
+      const findings = REPORT.findings || [];
+      if (findings.length) {
+        for (const f of findings) {
+          const src = (f.sources?.length ? f.sources : [f.source]).map(formatEngineSource).join('; ');
+          rows.push([...meta, f.id, CATEGORY_LABELS[f.category] || f.category, f.severity, f.status, f.confidence, f.ruleId, src, f.title, f.description, f.selector || '', f.evidence || '', (f.wcagCriteria || []).join('; '), f.viewport || '', f.affectedNodesCount ?? '', f.requiresManualReview ? 'Yes' : 'No', f.recommendation, errSummary].map(cell).join(','));
+        }
+      } else {
+        rows.push([...meta, '', '', 'Informational', errSummary ? 'Unverified' : 'Passed', 'High', errSummary ? 'scan-errors' : 'no-findings', 'SitePulse', errSummary ? 'Scan completed with partial module error(s)' : 'No findings recorded', '', '', '', '', '', 0, 'Yes', '', errSummary].map(cell).join(','));
+      }
+      const blob = new Blob([rows.join('\\r\\n') + '\\r\\n'], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = REPORT.id + '.csv';
+      a.click();
+    });
+
     const tabs = [
       { id: 'overview', label: 'Overview' },
-      { id: 'a11y', label: 'Accessibility (WCAG 2.2)' },
-      { id: 'viewports', label: 'Viewports (3)' },
-      { id: 'images', label: 'Images' },
-      { id: 'links', label: 'Links & Network' },
-      { id: 'performance', label: 'Lighthouse' },
-      { id: 'seo', label: 'SEO' },
-      { id: 'ai', label: 'AI Fixes' },
+      { id: 'a11y', label: 'Accessibility Compliance' },
+      { id: 'viewports', label: 'Responsive & Visual Quality' },
+      { id: 'images', label: 'Media & Asset Quality' },
+      { id: 'links', label: 'Link Integrity & Network Health' },
+      { id: 'seo', label: 'SEO Essentials' },
+      { id: 'performance', label: 'Performance & Core Web Vitals' },
+      { id: 'ai', label: 'Smart Remediation' },
     ];
 
     function renderOverview() {
@@ -353,7 +437,7 @@ export function renderHtmlReport(report: AuditReport): string {
         <div class="score-tile" style="--delay:\${i * 50}ms">
           <div class="cat-top">
             <span style="font-size:12px;color:var(--ink-muted);font-weight:600;">\${esc(c.label)}</span>
-            <span class="badge \${badgeClass(c.status)}">\${c.score === null ? 'Skip' : esc(c.grade)}</span>
+            <span class="badge \${badgeClass(c.status)}">\${c.score === null ? (c.status === 'unavailable' ? 'N/A' : 'Skip') : esc(c.grade)}</span>
           </div>
           <div class="cat-score-val tabular" style="color:\${scoreColor(c.score)}">\${c.score === null ? '—' : c.score}</div>
           <div class="bar-track"><div class="bar-fill" data-w="\${c.score ?? 0}" style="--print-w:\${c.score ?? 0}%;background:\${barColor(c.score)};"></div></div>
@@ -370,10 +454,30 @@ export function renderHtmlReport(report: AuditReport): string {
           <p style="margin:0 0 14px;color:var(--ink-secondary);">\${esc(ai.executiveSummary)}</p>
           \${ai.topPriorities?.length ? '<ol class="priority-list">' + ai.topPriorities.map((p, i) => '<li class="priority-item"><span class="priority-num tabular">' + (i + 1) + '</span><span>' + esc(p) + '</span></li>').join('') + '</ol>' : ''}
         </div>\` : '';
-      return '<div class="grid-scores">' + cats + '</div>' + summary +
+      const errorsBlock = REPORT.errors?.length ? \`
+        <div class="card" style="border-color:#fde68a;background:#fffbeb;">
+          <h3 style="color:#92400e;">Partial Scan Errors (\${REPORT.errors.length})</h3>
+          <ul class="detail-list">\${REPORT.errors.map(e => '<li><strong>' + esc(e.module) + ':</strong> ' + esc(e.message) + '</li>').join('')}</ul>
+        </div>\` : '';
+      const ev = REPORT.engineVersions;
+      const durations = REPORT.categoryDurationsMs ? Object.entries(REPORT.categoryDurationsMs) : [];
+      const engineMeta = (ev || REPORT.scanConfig || durations.length) ? \`
+        <div class="card">
+          <h3>Scan Metadata &amp; Engine Versions</h3>
+          <div class="metrics-grid" style="margin-bottom:\${durations.length ? '12px' : '0'};">
+            \${REPORT.scanConfig ? '<div class="metric-box"><div class="metric-label">WCAG Target</div><div class="metric-val" style="font-size:16px;">' + esc(REPORT.scanConfig.wcagVersion + ' ' + REPORT.scanConfig.wcagLevel) + '</div></div>' : ''}
+            \${REPORT.scanConfig ? '<div class="metric-box"><div class="metric-label">Responsive Mode</div><div class="metric-val" style="font-size:16px;">' + esc(REPORT.scanConfig.viewportMode) + '</div></div>' : ''}
+            \${ev?.axeCore ? '<div class="metric-box"><div class="metric-label">axe-core</div><div class="metric-val mono" style="font-size:15px;">v' + esc(ev.axeCore) + '</div></div>' : ''}
+            \${ev?.wave ? '<div class="metric-box"><div class="metric-label">Supplemental A11y</div><div class="metric-val" style="font-size:13px;">' + esc(ev.wave) + '</div></div>' : ''}
+            \${ev?.lighthouse ? '<div class="metric-box"><div class="metric-label">Lighthouse</div><div class="metric-val mono" style="font-size:15px;">v' + esc(ev.lighthouse) + '</div></div>' : ''}
+            \${ev?.sitepulse ? '<div class="metric-box"><div class="metric-label">SitePulse</div><div class="metric-val mono" style="font-size:15px;">v' + esc(ev.sitepulse) + '</div></div>' : ''}
+          </div>
+          \${durations.length ? '<div style="font-size:12px;color:var(--ink-muted);"><strong>Stage durations:</strong> ' + durations.map(([k, ms]) => esc(k) + ' ' + (ms / 1000).toFixed(2) + 's').join(' · ') + '</div>' : ''}
+        </div>\` : '';
+      return '<div class="grid-scores">' + cats + '</div>' + errorsBlock + summary +
         '<div class="card"><h3>Issue Severity Breakdown</h3><div class="metrics-grid">' +
         ['critical','serious','moderate','minor'].map(k => \`<div class="metric-box"><div class="metric-label">\${k}</div><div class="metric-val tabular">\${REPORT.summary[k + 'Issues']}</div></div>\`).join('') +
-        '</div></div>';
+        '</div></div>' + engineMeta;
     }
 
     function renderA11y() {
@@ -381,9 +485,15 @@ export function renderHtmlReport(report: AuditReport): string {
       const wave = REPORT.accessibility?.wave;
       let html = '';
       if (axe) {
-        html += \`<div class="card"><div class="issue-head" style="margin-bottom:10px;"><h2 style="margin:0;">axe-core · WCAG 2.2 (A/AA)</h2><span class="badge \${badgeClass(axe.score>=85?'good':axe.score>=60?'warn':'bad')}">\${axe.score}/100</span></div>
-          <p style="font-size:13px;color:var(--ink-muted);margin-top:0;">\${axe.violationCount} violation rule(s) · \${axe.totalAffectedNodes} affected node(s) · \${axe.passesCount} passed · \${axe.incompleteCount} incomplete</p>
-          \${axe.violations.length === 0 ? '<div class="note">Zero axe-core WCAG 2.2 violations found.</div>' : axe.violations.map(v => \`
+        const bpList = Array.isArray(axe.bestPracticeViolations) ? axe.bestPracticeViolations : [];
+        const std = axe.standard || (axe.wcagVersion && axe.conformanceLevel ? 'WCAG ' + axe.wcagVersion + ' ' + axe.conformanceLevel : 'WCAG 2.2 AA');
+        html += \`<div class="card"><div class="issue-head" style="margin-bottom:10px;"><h2 style="margin:0;">Accessibility Compliance · axe-core (\${esc(std)})</h2><span class="badge \${badgeClass(axe.score>=85?'good':axe.score>=60?'warn':'bad')}">\${axe.score}/100</span></div>
+          <p style="font-size:13px;color:var(--ink-muted);margin-top:0;">\${axe.axeVersion ? 'axe-core v' + esc(axe.axeVersion) + ' · ' : ''}\${axe.violationCount} automated WCAG violation rule(s) (\${axe.totalAffectedNodes} affected node(s)) · \${axe.passesCount} passed · \${axe.incompleteCount} incomplete\${bpList.length ? ' · ' + bpList.length + ' separate best-practice rule(s)' : ''}</p>
+          \${axe.complianceDisclaimer ? '<div class="note note-warn">' + esc(axe.complianceDisclaimer) + '</div>' : ''}
+          \${axe.tagsUsed?.length ? '<div style="font-size:12px;color:var(--ink-muted);margin-bottom:10px;">Active WCAG tags: ' + axe.tagsUsed.map(t => '<span class="badge badge-info mono" style="margin-right:4px;text-transform:none;">' + esc(t) + '</span>').join('') + '</div>' : ''}
+          \${axe.unsupportedTagNotes?.length ? '<div class="note">' + axe.unsupportedTagNotes.map(n => '<div>' + esc(n) + '</div>').join('') + '</div>' : ''}
+          \${axe.excludedObsoleteCriteria?.length ? '<div class="note"><strong>Excluded obsolete SC 4.1.1 rule(s):</strong> ' + axe.excludedObsoleteCriteria.map(id => '<span class="mono">' + esc(id) + '</span>').join(', ') + ' (removed in WCAG 2.2)</div>' : ''}
+          \${axe.violations.length === 0 ? '<div class="note">Zero automated axe-core WCAG violations found. Manual review is still required for full conformance.</div>' : axe.violations.map(v => \`
             <div class="issue-item">
               <div class="issue-head">
                 <div class="issue-title">\${esc(v.help)} <span class="mono" style="font-size:12px;font-weight:500;color:var(--ink-muted);">(\${esc(v.id)})</span></div>
@@ -393,10 +503,20 @@ export function renderHtmlReport(report: AuditReport): string {
               <div style="font-size:12px;color:var(--ink-muted);margin-top:6px;">\${v.wcagCriteria.map(c => '<span class="mono" style="margin-right:8px;">' + esc(c) + '</span>').join('')}</div>
               \${v.nodes[0]?.html ? '<div class="code-wrap"><pre class="code">' + esc(v.nodes[0].html) + '</pre></div>' : ''}
             </div>\`).join('')}
+          \${axe.manualVerificationRequirements?.length ? '<details class="detail-panel"><summary>Manual Verification Requirements (' + axe.manualVerificationRequirements.length + ')</summary><ul class="detail-list">' + axe.manualVerificationRequirements.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul></details>' : ''}
+          \${axe.untestedSuccessCriteria?.length ? '<details class="detail-panel"><summary>Untested Success Criteria (' + axe.untestedSuccessCriteria.length + ')</summary><ul class="detail-list">' + axe.untestedSuccessCriteria.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul></details>' : ''}
         </div>\`;
+        if (bpList.length > 0) {
+          html += \`<div class="card"><div class="issue-head" style="margin-bottom:8px;"><h2 style="margin:0;">Best-Practice Rules (Separate from WCAG Conformance)</h2><span class="badge badge-info">\${bpList.length} rule(s)</span></div>
+            <p style="font-size:12.5px;color:var(--ink-muted);margin-top:0;">Rules tagged <span class="mono">best-practice</span> do not affect WCAG violation counts or conformance score.</p>
+            \${bpList.map(v => \`<div class="issue-item"><div class="issue-head"><div class="issue-title">\${esc(v.help)} <span class="mono" style="font-size:12px;font-weight:500;color:var(--ink-muted);">(\${esc(v.id)})</span></div><div style="display:flex;gap:6px;"><span class="badge badge-info">Best practice</span><span class="badge \${badgeClass(v.impact)}">\${esc(v.impact)}</span><span class="badge badge-info">\${v.nodeCount} node(s)</span></div></div><div class="issue-desc">\${esc(v.description)}</div>\${v.nodes[0]?.html ? '<div class="code-wrap"><pre class="code">' + esc(v.nodes[0].html) + '</pre></div>' : ''}</div>\`).join('')}
+          </div>\`;
+        }
       }
       if (wave) {
-        html += \`<div class="card"><div class="issue-head" style="margin-bottom:10px;"><h2 style="margin:0;">WAVE Inspection</h2><span class="badge \${badgeClass(wave.score>=85?'good':wave.score>=60?'warn':'bad')}">\${wave.score}/100</span></div>
+        const waveLabel = wave.label || (wave.source === 'wave-api' ? 'WebAIM WAVE API' : 'SitePulse Supplemental Accessibility Checks');
+        const isOfficial = wave.source === 'wave-api';
+        html += \`<div class="card"><div class="issue-head" style="margin-bottom:10px;"><div><h2 style="margin:0;">\${esc(waveLabel)}</h2><div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">\${isOfficial ? 'Official WebAIM WAVE API response.' : 'Custom DOM heuristic checks — NOT official WebAIM WAVE results.'}</div></div><span class="badge \${badgeClass(wave.score>=85?'good':wave.score>=60?'warn':'bad')}">\${wave.score}/100</span></div>
           \${wave.note ? '<div class="note">' + esc(wave.note) + '</div>' : ''}
           <div class="metrics-grid" style="margin-bottom:14px;">
             \${Object.entries(wave.summary).map(([k,val]) => \`<div class="metric-box"><div class="metric-label">\${esc(k)}</div><div class="metric-val tabular">\${val}</div></div>\`).join('')}
@@ -411,27 +531,38 @@ export function renderHtmlReport(report: AuditReport): string {
 
     function renderViewports() {
       const vp = REPORT.viewports;
-      if (!vp) return '<div class="card">Viewport testing was skipped.</div>';
-      return \`<div class="card"><h2>Responsive Viewports (click any screenshot to zoom)</h2>
-        <div class="note">Testing fixed breakpoints (1440px, 768px, 375px) complements — and does not replace — checking fluid behavior between breakpoints. Dashed <strong>red</strong> outlines mark overflowing elements; dotted <strong>amber</strong> outlines mark tap targets under 24×24px.</div>
+      if (!vp) return '<div class="card">Responsive &amp; Visual Quality testing was skipped.</div>';
+      const modeLabel = vp.mode === 'device' ? 'Device Simulation' : vp.mode === 'custom' ? 'Custom Viewport' : vp.mode === 'smart' ? 'Smart Scan' : 'Fixed Viewports (Legacy)';
+      return \`<div class="card"><h2>Responsive &amp; Visual Quality · \${esc(modeLabel)} (click any screenshot to zoom)</h2>
+        <div class="note">
+          \${vp.breakpointDiscoveryNote ? '<div>' + esc(vp.breakpointDiscoveryNote) + '</div>' : 'Testing discrete breakpoints complements — and does not replace — checking fluid behavior between breakpoints.'}
+          \${vp.discoveredBreakpoints?.length ? '<div style="margin-top:4px;"><strong>Discovered CSS breakpoints:</strong> ' + vp.discoveredBreakpoints.map(bp => '<span class="mono" style="margin-right:6px;">' + bp + 'px</span>').join('') + '</div>' : ''}
+          <div style="margin-top:4px;">Dashed <strong>red</strong> outlines mark overflowing elements; dotted <strong>amber</strong> outlines mark tap targets under 24×24px.</div>
+        </div>
         <div class="vp-grid">
           \${vp.viewports.map(v => {
-            const chrome = v.name === 'mobile'
-              ? '<div class="device-chrome"><span class="device-pill"></span></div>'
-              : '<div class="device-chrome"><span class="device-dot"></span><span class="device-dot"></span><span class="device-dot"></span></div>';
+            const chrome = v.isMobile
+              ? '<div class="device-chrome"><span class="device-pill"></span><span class="mono" style="margin-left:auto;font-size:10px;color:var(--ink-muted);">' + v.width + '×' + v.height + '</span></div>'
+              : '<div class="device-chrome"><span class="device-dot"></span><span class="device-dot"></span><span class="device-dot"></span><span class="mono" style="margin-left:auto;font-size:10px;color:var(--ink-muted);">' + v.width + '×' + v.height + '</span></div>';
             const shot = v.annotatedScreenshotBase64 || v.screenshotBase64;
             return \`<div class="issue-item" style="margin:0;">
               <div class="issue-head">
                 <strong>\${esc(v.label)}</strong>
                 <span class="badge \${badgeClass(v.score>=85?'good':v.score>=60?'warn':'bad')}">\${v.score}/100</span>
               </div>
-              <div style="font-size:12px;color:var(--ink-muted);margin-top:4px;">
-                Overflow: <strong>\${v.hasHorizontalOverflow ? v.overflowPx + 'px' : 'None'}</strong> ·
-                Small targets: <strong>\${v.smallTapTargetsCount}</strong> ·
-                Small text: <strong>\${v.smallTextElementsCount}</strong>
+              \${v.selectionReason ? '<div class="vp-reason">' + esc(v.selectionReason) + '</div>' : ''}
+              <div style="display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;color:var(--ink-muted);margin-top:4px;">
+                <span style="white-space:nowrap;">Overflow: <strong>\${v.hasHorizontalOverflow ? v.overflowPx + 'px' : 'None'}</strong></span>
+                <span style="white-space:nowrap;">Small targets: <strong>\${v.smallTapTargetsCount}</strong></span>
+                <span style="white-space:nowrap;">Small text: <strong>\${v.smallTextElementsCount}</strong></span>\${v.textClippingCount ? '<span style="white-space:nowrap;">Clipping: <strong>' + v.textClippingCount + '</strong></span>' : ''}\${v.overlapCount ? '<span style="white-space:nowrap;">Overlap: <strong>' + v.overlapCount + '</strong></span>' : ''}\${v.fixedObstructionCount ? '<span style="white-space:nowrap;">Fixed: <strong>' + v.fixedObstructionCount + '</strong></span>' : ''}
               </div>
               \${shot ? \`<div class="device-frame" data-zoom="1">\${chrome}<img class="vp-shot" src="data:image/jpeg;base64,\${shot}" alt="\${esc(v.label)} screenshot" /></div>\` : ''}
-              \${v.issues.map(i => \`<div style="font-size:12px;margin-top:8px;"><span class="badge \${badgeClass(i.severity)}">\${esc(i.severity)}</span> \${esc(i.message)}</div>\`).join('')}
+              \${v.issues.map(i => {
+                const dims = i.viewportWidth && i.viewportHeight ? i.viewportWidth + '×' + i.viewportHeight : v.width + '×' + v.height;
+                const st = i.status === 'Needs Review' ? '<span class="badge badge-warn">Needs Review</span> ' : '';
+                const prefix = /^\\[\\d+[×x]\\d+\\]/.test(i.message) ? '' : '<span class="mono" style="color:var(--ink-muted);font-size:11px;">[' + dims + ']</span> ';
+                return \`<div style="font-size:12px;margin-top:8px;">\${st}<span class="badge \${badgeClass(i.severity)}">\${esc(i.severity)}</span> \${prefix}\${esc(i.message)}</div>\`;
+              }).join('')}
             </div>\`;
           }).join('')}
         </div></div>\`;
@@ -439,50 +570,78 @@ export function renderHtmlReport(report: AuditReport): string {
 
     function renderImages() {
       const im = REPORT.images;
-      if (!im) return '<div class="card">Image audit was skipped.</div>';
-      return \`<div class="card"><h2>Images &amp; Media (\${im.totalImages})</h2>
+      if (!im) return '<div class="card">Media &amp; Asset Quality audit was skipped.</div>';
+      const isLegacyImages = im.loadedCount === undefined;
+      const imgStatusBadge = (st) => st === 'Confirmed Broken' || st === 'Legacy: Not Loaded' ? 'badge-bad' : st === 'Loaded' ? 'badge-pass' : 'badge-warn';
+      const videos = im.videos || [];
+      const audios = im.audios || [];
+      return \`<div class="card"><h2>Media &amp; Asset Quality (\${im.totalImages} img\${im.pictureCount ? ', ' + im.pictureCount + ' picture' : ''}\${im.videoCount ? ', ' + im.videoCount + ' video' : ''}\${im.audioCount ? ', ' + im.audioCount + ' audio' : ''})</h2>
         <div class="metrics-grid" style="margin-bottom:16px;">
           <div class="metric-box"><div class="metric-label">Total Size</div><div class="metric-val tabular">\${esc(im.totalSizeFormatted)}</div></div>
           <div class="metric-box"><div class="metric-label">Missing Alt</div><div class="metric-val tabular">\${im.missingAltCount}</div></div>
-          <div class="metric-box"><div class="metric-label">Broken</div><div class="metric-val tabular">\${im.brokenCount}</div></div>
-          <div class="metric-box"><div class="metric-label">Legacy Format</div><div class="metric-val tabular">\${im.legacyFormatCount}</div></div>
+          <div class="metric-box"><div class="metric-label">\${isLegacyImages ? 'Broken (Legacy)' : 'Confirmed Broken'}</div><div class="metric-val tabular">\${im.brokenCount}</div></div>
+          <div class="metric-box"><div class="metric-label">Inline SVG / Video / Audio</div><div class="metric-val tabular" style="font-size:16px;">\${im.inlineSvgCount} / \${im.videoCount ?? 0} / \${im.audioCount ?? 0}</div></div>
         </div>
         \${im.images.length === 0 ? '<div class="note">No &lt;img&gt; elements found on this page.</div>' : \`
-        <div class="table-wrap"><table><thead><tr><th>Source</th><th>Format</th><th>Size</th><th>Natural / Rendered</th><th>Alt</th><th>Issues</th></tr></thead><tbody>
-          \${im.images.map(img => \`<tr>
-            <td class="mono" style="font-size:11px;max-width:260px;word-break:break-all;">\${esc(img.src)}</td>
-            <td><span class="badge badge-info">\${esc(img.format)}</span></td>
-            <td class="tabular">\${esc(img.fileSizeFormatted)}</td>
+        <div class="table-wrap"><table><thead><tr><th>Source</th><th>Load Status</th><th>Format / Size</th><th>Natural / Rendered</th><th>Alt</th><th>Issues</th></tr></thead><tbody>
+          \${im.images.map(img => {
+            const st = img.loadStatus || (img.isLoaded ? 'Loaded' : 'Legacy: Not Loaded');
+            return \`<tr>
+            <td class="mono" style="font-size:11px;max-width:240px;word-break:break-all;">\${esc(img.src)}\${img.evidence ? '<div style="font-family:Inter,sans-serif;color:var(--ink-muted);margin-top:2px;">'+esc(img.evidence)+'</div>' : ''}</td>
+            <td><span class="badge \${imgStatusBadge(st)}">\${esc(st)}</span></td>
+            <td class="tabular"><span class="badge badge-info">\${esc(img.format)}</span><div style="margin-top:2px;font-size:12px;">\${esc(img.fileSizeFormatted)}</div></td>
             <td class="mono tabular" style="font-size:12px;">\${img.naturalWidth}×\${img.naturalHeight} / \${img.renderedWidth}×\${img.renderedHeight}</td>
             <td><span class="badge \${img.altStatus==='missing'?'badge-bad':img.altStatus==='empty'?'badge-warn':'badge-pass'}">\${esc(img.altStatus)}</span></td>
             <td style="font-size:12px;">\${img.issues.filter(x=>x.severity!=='info').map(x=>esc(x.message)).join('<br/>') || '<span style="color:var(--good);font-weight:600;">OK</span>'}</td>
-          </tr>\`).join('')}
+          </tr>\`;
+          }).join('')}
         </tbody></table></div>\`}
+        \${videos.length ? '<h3 style="margin-top:16px;">Video Elements (' + videos.length + ')</h3><div class="table-wrap"><table><thead><tr><th>Selector</th><th>Status</th><th>Captions</th><th>Issues</th></tr></thead><tbody>' + videos.map(v => \`<tr><td class="mono">\${esc(v.selector)}</td><td><span class="badge \${badgeClass(v.loadStatus==='Confirmed Broken'?'fail':v.loadStatus==='Loaded'?'pass':'warn')}">\${esc(v.loadStatus)}</span></td><td>\${v.hasCaptionTrack ? v.captionTrackCount + ' track(s) (verify accuracy)' : 'None detected'}</td><td style="font-size:12px;">\${v.issues.map(i => esc(i.message)).join('<br/>') || 'OK'}</td></tr>\`).join('') + '</tbody></table></div>' : ''}
+        \${audios.length ? '<h3 style="margin-top:16px;">Audio Elements (' + audios.length + ')</h3><div class="table-wrap"><table><thead><tr><th>Selector</th><th>Status</th><th>Transcript</th><th>Issues</th></tr></thead><tbody>' + audios.map(a => \`<tr><td class="mono">\${esc(a.selector)}</td><td><span class="badge \${badgeClass(a.loadStatus==='Confirmed Broken'?'fail':a.loadStatus==='Loaded'?'pass':'warn')}">\${esc(a.loadStatus)}</span></td><td>\${esc(a.transcriptStatus)}</td><td style="font-size:12px;">\${a.issues.map(i => esc(i.message)).join('<br/>')}</td></tr>\`).join('') + '</tbody></table></div>' : ''}
       </div>\`;
     }
 
     function renderLinks() {
       const ln = REPORT.linksNetwork;
-      if (!ln) return '<div class="card">Links &amp; network audit was skipped.</div>';
-      return \`<div class="card"><h2>Links &amp; Network Health</h2>
+      if (!ln) return '<div class="card">Link Integrity &amp; Network Health audit was skipped.</div>';
+      const isLegacyLinks = ln.workingLinksCount === undefined;
+      const inferLegacyLinkCls = (l) => {
+        if (l.classification) return l.classification;
+        if (l.status === 404 || l.status === 410) return 'Confirmed Broken';
+        if (l.status === 401 || l.status === 403 || l.status === 451) return 'Access Restricted';
+        if (l.status === 429) return 'Rate Limited';
+        if (l.ok) return l.redirected ? 'Redirected' : 'Working';
+        return 'Unverified';
+      };
+      const linkBadge = (cls) => {
+        if (cls === 'Confirmed Broken') return 'badge-bad';
+        if (cls === 'Working') return 'badge-pass';
+        if (cls === 'Redirected') return 'badge-warn';
+        return 'badge-info';
+      };
+      return \`<div class="card"><h2>Link Integrity &amp; Network Health</h2>
         <div class="metrics-grid" style="margin-bottom:16px;">
           <div class="metric-box"><div class="metric-label">Checked</div><div class="metric-val tabular">\${ln.linksChecked}/\${ln.totalLinksFound}</div></div>
-          <div class="metric-box"><div class="metric-label">Broken Links</div><div class="metric-val tabular">\${ln.brokenLinksCount}</div></div>
-          <div class="metric-box"><div class="metric-label">Failed Reqs</div><div class="metric-val tabular">\${ln.failedRequestsCount}</div></div>
-          <div class="metric-box"><div class="metric-label">Console Errors</div><div class="metric-val tabular">\${ln.consoleErrorsCount}</div></div>
+          <div class="metric-box"><div class="metric-label">\${isLegacyLinks ? 'Broken (Legacy)' : 'Confirmed Broken'}</div><div class="metric-val tabular">\${ln.brokenLinksCount}</div></div>
+          <div class="metric-box"><div class="metric-label">Restricted / Rate Ltd</div><div class="metric-val tabular" style="font-size:18px;">\${isLegacyLinks ? '—' : ((ln.accessRestrictedLinksCount ?? 0) + ' / ' + (ln.rateLimitedLinksCount ?? 0))}</div></div>
+          <div class="metric-box"><div class="metric-label">Timed Out / Unv.</div><div class="metric-val tabular" style="font-size:18px;">\${isLegacyLinks ? '—' : ((ln.timedOutLinksCount ?? 0) + ' / ' + ((ln.unverifiedLinksCount ?? 0) + (ln.networkErrorLinksCount ?? 0)))}</div></div>
         </div>
-        \${ln.failedRequests.length ? '<h3>Failed Network Requests</h3><div class="table-wrap" style="margin-bottom:16px;"><table><thead><tr><th>Method</th><th>Status</th><th>Type</th><th>URL</th></tr></thead><tbody>' + ln.failedRequests.map(r => \`<tr><td class="mono">\${esc(r.method)}</td><td><span class="badge badge-bad">\${esc(r.status ?? r.errorText)}</span></td><td>\${esc(r.resourceType)}</td><td class="mono" style="font-size:11px;word-break:break-all;">\${esc(r.url)}</td></tr>\`).join('') + '</tbody></table></div>' : ''}
+        \${ln.excludedByLimitCount ? '<div class="note">' + ln.excludedByLimitCount + ' link(s) excluded by the configured scan limit (maxLinks).</div>' : ''}
+        \${ln.failedRequests.length ? '<h3>Failed Network Requests</h3><div class="table-wrap" style="margin-bottom:16px;"><table><thead><tr><th>Method</th><th>Status</th><th>Type</th><th>URL</th></tr></thead><tbody>' + ln.failedRequests.map(r => \`<tr><td class="mono">\${esc(r.method)}</td><td><span class="badge \${r.status===404||r.status===410?'badge-bad':'badge-warn'}">\${esc(r.status ?? r.errorText)}</span></td><td>\${esc(r.resourceType)}</td><td class="mono" style="font-size:11px;word-break:break-all;">\${esc(r.url)}</td></tr>\`).join('') + '</tbody></table></div>' : ''}
         <h3>Checked Links</h3>
-        <div class="table-wrap"><table><thead><tr><th>Status</th><th>Link Text</th><th>URL</th><th>Time</th></tr></thead><tbody>
-          \${ln.links.map(l => \`<tr><td><span class="badge \${l.ok?(l.redirected?'badge-warn':'badge-pass'):'badge-bad'}">\${esc(l.status ?? l.error ?? 'ERR')}</span></td><td>\${esc(l.text)}</td><td class="mono" style="font-size:11px;word-break:break-all;">\${esc(l.url)}</td><td class="tabular">\${l.responseTimeMs !== null ? l.responseTimeMs + 'ms' : '—'}</td></tr>\`).join('')}
+        <div class="table-wrap"><table><thead><tr><th>Classification</th><th>Code</th><th>Link Text</th><th>URL</th><th>Time</th></tr></thead><tbody>
+          \${ln.links.map(l => {
+            const cls = inferLegacyLinkCls(l);
+            return \`<tr><td><span class="badge \${linkBadge(cls)}">\${esc(cls)}</span></td><td class="tabular">\${esc(l.status ?? '—')}</td><td>\${esc(l.text)}</td><td class="mono" style="font-size:11px;word-break:break-all;">\${esc(l.url)}\${l.evidence ? '<div style="font-family:Inter,sans-serif;color:var(--ink-muted);margin-top:2px;">'+esc(l.evidence)+'</div>' : ''}</td><td class="tabular">\${l.responseTimeMs !== null ? l.responseTimeMs + 'ms' : '—'}</td></tr>\`;
+          }).join('')}
         </tbody></table></div>
       </div>\`;
     }
 
     function renderPerformance() {
       const lh = REPORT.lighthouse;
-      if (!lh) return '<div class="card">Lighthouse audit was skipped or unavailable.</div>';
-      return \`<div class="card"><h2>Lighthouse Scores</h2>
+      if (!lh) return '<div class="card">Performance &amp; Core Web Vitals (Lighthouse) was skipped or unavailable.</div>';
+      return \`<div class="card"><h2>Performance &amp; Core Web Vitals</h2>
         <div class="grid-scores" style="margin-bottom:16px;">
           \${[['Performance', lh.scores.performance],['Accessibility', lh.scores.accessibility],['Best Practices', lh.scores.bestPractices],['SEO', lh.scores.seo]].map(([lbl,val], i) => \`<div class="score-tile" style="--delay:\${i*50}ms"><div class="cat-top"><span style="font-size:12px;color:var(--ink-muted);font-weight:600;">\${lbl}</span></div><div class="cat-score-val tabular" style="color:\${scoreColor(val)}">\${val ?? '—'}</div><div class="bar-track"><div class="bar-fill" data-w="\${val ?? 0}" style="--print-w:\${val ?? 0}%;background:\${barColor(val)};"></div></div></div>\`).join('')}
         </div>
@@ -496,33 +655,46 @@ export function renderHtmlReport(report: AuditReport): string {
 
     function renderSeo() {
       const seo = REPORT.seo;
-      if (!seo) return '<div class="card">SEO audit was skipped.</div>';
-      return \`<div class="card"><div class="issue-head" style="margin-bottom:12px;"><h2 style="margin:0;">SEO Checklist</h2><span class="badge \${badgeClass(seo.score>=85?'good':seo.score>=60?'warn':'bad')}">\${seo.score}/100</span></div>
+      if (!seo) return '<div class="card">SEO Essentials audit was skipped.</div>';
+      const classify = (c) => c.classification || (c.status === 'fail' ? 'error' : c.status === 'warn' ? 'warning' : 'pass');
+      const clsLabel = (cls) => cls === 'error' ? 'Technical Error' : cls === 'warning' ? 'Warning' : cls === 'opportunity' ? 'Opportunity' : 'Passed';
+      return \`<div class="card"><div class="issue-head" style="margin-bottom:12px;"><h2 style="margin:0;">SEO Essentials</h2><span class="badge \${badgeClass(seo.score>=85?'good':seo.score>=60?'warn':'bad')}">\${seo.score}/100</span></div>
         <div class="serp-box"><div class="serp-url mono">\${esc(REPORT.finalUrl)}</div><div class="serp-title">\${esc(seo.title || 'Missing <title> tag')}</div><p class="serp-desc">\${esc(seo.metaDescription || 'No meta description provided.')}</p></div>
-        <div class="table-wrap"><table><thead><tr><th>Status</th><th>Check</th><th>Detected Value</th><th>Recommendation</th></tr></thead><tbody>
-          \${seo.checks.map(c => \`<tr><td><span class="badge \${badgeClass(c.status)}">\${esc(c.status)}</span></td><td><strong>\${esc(c.label)}</strong></td><td style="font-size:12px;max-width:280px;word-break:break-word;">\${esc(c.value || '—')}</td><td style="font-size:12px;color:var(--ink-secondary);">\${esc(c.recommendation)}</td></tr>\`).join('')}
+        <div class="table-wrap"><table><thead><tr><th>Classification</th><th>Check</th><th>Detected Value</th><th>Recommendation</th></tr></thead><tbody>
+          \${seo.checks.map(c => {
+            const cls = classify(c);
+            return \`<tr><td><span class="badge \${badgeClass(cls)}">\${esc(clsLabel(cls))}</span></td><td><strong>\${esc(c.label)}</strong></td><td style="font-size:12px;max-width:280px;word-break:break-word;">\${esc(c.value || '—')}</td><td style="font-size:12px;color:var(--ink-secondary);">\${esc(c.recommendation)}</td></tr>\`;
+          }).join('')}
         </tbody></table></div>
       </div>\`;
     }
 
     function renderAi() {
       const ai = REPORT.aiRemediation;
-      if (!ai) return '<div class="card">AI remediation was skipped.</div>';
-      const aiLabel = (p, m) => p === 'azure-openai' ? 'Azure OpenAI' + (m ? ' (' + esc(m) + ')' : '') : p === 'gemini' ? 'Gemini AI' : 'Built-in Engine';
-      return \`<div class="card"><div class="issue-head" style="margin-bottom:10px;"><h2 style="margin:0;">AI Explanations &amp; Suggested Fixes</h2><span class="badge \${ai.provider !== 'built-in-engine' ? 'badge-good' : 'badge-info'}">\${aiLabel(ai.provider, ai.model)}</span></div>
+      if (!ai) return '<div class="card">Smart Remediation was skipped.</div>';
+      const isAi = ai.provider !== 'built-in-engine';
+      const aiLabel = (p, m) => p === 'azure-openai' ? 'AI-Assisted · Azure OpenAI' + (m ? ' (' + esc(m) + ')' : '') : p === 'gemini' ? 'AI-Assisted · Gemini (' + esc(m) + ')' : 'Rule-Based Engine';
+      return \`<div class="card"><div class="issue-head" style="margin-bottom:10px;"><h2 style="margin:0;">Smart Remediation</h2><span class="badge badge-info">\${aiLabel(ai.provider, ai.model)}</span></div>
         \${ai.note ? '<div class="note">' + esc(ai.note) + '</div>' : ''}
+        \${isAi ? '<div class="note note-warn">All AI-Assisted code recommendations must be reviewed by a developer before applying to production.</div>' : ''}
         <p style="color:var(--ink-secondary);margin-top:0;">\${esc(ai.executiveSummary)}</p>
-        \${ai.fixes.map((f, idx) => \`
+        \${ai.fixes.map((f, idx) => {
+          const origin = f.label || (isAi ? 'AI-Assisted' : 'Rule-Based');
+          return \`
           <div class="issue-item">
             <div class="issue-head">
               <div class="issue-title">\${esc(f.title)}</div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">\${f.needsReview ? '<span class="badge badge-warn">Needs review</span>' : ''}<span class="badge \${badgeClass(f.severity)}">\${esc(f.severity)}</span> <span class="badge badge-info">\${esc(f.category)}</span></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;"><span class="badge badge-info">\${esc(origin)}</span>\${f.needsReview ? '<span class="badge badge-warn">Needs review</span>' : ''}<span class="badge \${badgeClass(f.severity)}">\${esc(f.severity)}</span>\${f.status ? '<span class="badge ' + badgeClass(f.status) + '">' + esc(f.status) + '</span>' : ''}\${f.confidence ? '<span class="badge badge-info">' + esc(f.confidence) + ' conf.</span>' : ''}</div>
             </div>
-            <div style="font-size:12px;color:var(--ink-muted);margin-top:4px;">Source: \${esc(f.source)}\${f.wcagOrStandard ? ' · ' + esc(f.wcagOrStandard) : ''}</div>
+            <div style="font-size:12px;color:var(--ink-muted);margin-top:4px;">\${esc(CATEGORY_LABELS[f.category] || f.category)} · \${esc(f.source)}\${f.wcagOrStandard ? ' · ' + esc(f.wcagOrStandard) : ''}</div>
+            \${f.selector ? '<div style="font-size:12px;margin-top:4px;"><strong>Selector:</strong> <span class="mono">' + esc(f.selector) + '</span></div>' : ''}
+            \${f.evidence ? '<div style="font-size:12px;margin-top:2px;"><strong>Evidence:</strong> <span class="mono">' + esc(f.evidence) + '</span></div>' : ''}
             <p class="issue-desc"><strong>Why it matters:</strong> \${esc(f.explanation)} \${esc(f.impact)}</p>
-            <div class="fix-callout"><strong>Suggested fix:</strong> \${esc(f.suggestedFix)}\${f.reviewReason ? '<div style="margin-top:6px;font-size:12px;color:var(--warn);"><strong>Review note:</strong> ' + esc(f.reviewReason) + '</div>' : ''}</div>
-            \${f.codeSnippet ? \`<div class="code-wrap"><button class="copy-btn" data-copy="\${idx}">Copy</button><pre class="code" id="snip-\${idx}">\${esc(f.codeSnippet)}</pre></div>\` : ''}
-          </div>\`).join('')}
+            <div class="fix-callout"><strong>Suggested fix:</strong> \${esc(f.suggestedFix)}\${f.reviewReason ? '<div style="margin-top:6px;font-size:12px;color:var(--warn);"><strong>Review note:</strong> ' + esc(f.reviewReason) + '</div>' : ''}\${f.verificationInstructions ? '<div style="margin-top:6px;font-size:12px;"><strong>Verification:</strong> ' + esc(f.verificationInstructions) + '</div>' : ''}</div>
+            \${f.codeSnippet ? \`<div class="code-wrap"><button class="copy-btn" data-copy="\${idx}">Copy Code</button><pre class="code" id="snip-\${idx}">\${esc(f.codeSnippet)}</pre></div>\` : ''}
+            \${f.drupalTwigSnippet ? \`<div style="margin-top:8px;"><div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-muted);margin-bottom:4px;">Drupal Twig Example</div><div class="code-wrap"><button class="copy-btn" data-copy="twig-\${idx}">Copy Code</button><pre class="code" id="snip-twig-\${idx}">\${esc(f.drupalTwigSnippet)}</pre></div></div>\` : ''}
+          </div>\`;
+        }).join('')}
       </div>\`;
     }
 
@@ -542,7 +714,7 @@ export function renderHtmlReport(report: AuditReport): string {
           btn.textContent = 'Copied ✓';
           btn.classList.add('copied');
           showToast('Snippet copied to clipboard');
-          setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1500);
+          setTimeout(() => { btn.textContent = 'Copy Code'; btn.classList.remove('copied'); }, 1500);
         });
       });
       root.querySelectorAll('[data-zoom]').forEach(frame => {

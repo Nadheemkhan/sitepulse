@@ -1,6 +1,6 @@
 {
   "name": "sitepulse",
-  "version": "1.0.0",
+  "version": "1.4.0",
   "description": "SitePulse: Automated web auditing platform (WCAG 2.2 via axe-core & WAVE, responsive viewports, images, broken links, Lighthouse, SEO, AI fixes, and HTML/JSON reports).",
   "type": "module",
   "main": "dist/index.js",
@@ -14,6 +14,7 @@
     "audit": "tsx src/cli.ts",
     "audit:prod": "node dist/cli.js",
     "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
     "clean": "rm -rf dist reports/*.tmp"
   },
   "dependencies": {
