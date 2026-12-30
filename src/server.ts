@@ -4,7 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
-import { runFullAudit } from './orchestrator.js';
+import {
+  DEFAULT_MAX_SCAN_DURATION_MS,
+  DEFAULT_STAGE_TIMEOUTS,
+  runFullAudit,
+} from './orchestrator.js';
 import { renderCsvReport } from './reporters/csv-reporter.js';
 import { renderJsonReport } from './reporters/json-reporter.js';
 import {
@@ -28,12 +32,13 @@ import { resolveWcagConfig, SUPPORTED_WCAG_LEVELS, SUPPORTED_WCAG_VERSIONS } fro
 import {
   DEFAULT_SMART_MAX_VIEWPORTS,
   DEVICE_PRESETS,
+  MAX_SMART_VIEWPORTS,
   SUPPORTED_VIEWPORT_MODES,
   validateCustomViewport,
   validateDeviceNames,
   validateViewportMode,
 } from './auditors/viewports.js';
-import type { AuditOptions, ProgressEvent } from './types.js';
+import type { AuditOptions, ProgressEvent, StageTimeoutsConfig } from './types.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -52,7 +57,17 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
 const MAX_CONCURRENT_AUDITS = Math.max(1, Number(process.env.MAX_CONCURRENT_AUDITS || 2));
 const MAX_QUEUED_AUDITS = Math.max(0, Number(process.env.MAX_QUEUED_AUDITS || 5));
 const MAX_LINKS_PER_SCAN = Math.max(1, Math.min(Number(process.env.MAX_LINKS_PER_SCAN || 50), 200));
-const MAX_SCAN_DURATION_MS = Math.max(15_000, Number(process.env.MAX_SCAN_DURATION_MS || 90_000));
+const MAX_SCAN_DURATION_MS = Math.max(15_000, Number(process.env.MAX_SCAN_DURATION_MS || DEFAULT_MAX_SCAN_DURATION_MS));
+const STAGE_TIMEOUTS: Required<StageTimeoutsConfig> = {
+  navigation: Math.max(5_000, Number(process.env.NAV_TIMEOUT_MS || DEFAULT_STAGE_TIMEOUTS.navigation)),
+  accessibility: Math.max(5_000, Number(process.env.A11Y_TIMEOUT_MS || DEFAULT_STAGE_TIMEOUTS.accessibility)),
+  media: Math.max(5_000, Number(process.env.MEDIA_TIMEOUT_MS || DEFAULT_STAGE_TIMEOUTS.media)),
+  links: Math.max(5_000, Number(process.env.LINKS_TIMEOUT_MS || DEFAULT_STAGE_TIMEOUTS.links)),
+  seo: Math.max(5_000, Number(process.env.SEO_TIMEOUT_MS || DEFAULT_STAGE_TIMEOUTS.seo)),
+  responsive: Math.max(10_000, Number(process.env.RESPONSIVE_TIMEOUT_MS || DEFAULT_STAGE_TIMEOUTS.responsive)),
+  lighthouse: Math.max(10_000, Number(process.env.LIGHTHOUSE_TIMEOUT_MS || DEFAULT_STAGE_TIMEOUTS.lighthouse)),
+  ai: Math.max(5_000, Number(process.env.AI_TIMEOUT_MS || DEFAULT_STAGE_TIMEOUTS.ai)),
+};
 const RATE_LIMIT_WINDOW_MS = Math.max(10_000, Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000));
 const RATE_LIMIT_MAX_REQUESTS = Math.max(1, Number(process.env.RATE_LIMIT_MAX_REQUESTS || 10));
 const REPORT_RETENTION_HOURS = Math.max(0.01, Number(process.env.REPORT_RETENTION_HOURS || DEFAULT_RETENTION_HOURS));
@@ -198,6 +213,7 @@ function startJobExecution(job: AuditJob) {
     ...job.options,
     signal: job.controller.signal,
     maxScanDurationMs: MAX_SCAN_DURATION_MS,
+    stageTimeouts: STAGE_TIMEOUTS,
   };
 
   runFullAudit(jobOptions, (ev) => {
@@ -223,13 +239,17 @@ function startJobExecution(job: AuditJob) {
         expiresAt: saved.expiresAt,
         overallScore: report.overallScore,
         overallGrade: report.overallGrade,
+        isPartial: Boolean(report.isPartial),
+        incompleteCategories: report.incompleteCategories || [],
+        timedOutModules: report.timedOutModules || [],
       });
-      logEvent('info', 'audit.completed', {
+      logEvent('info', report.isPartial ? 'audit.completed_partial' : 'audit.completed', {
         jobId: job.jobId,
         reportId: report.id,
         durationMs: report.durationMs,
         sizeBytes: saved.sizeBytes,
         errorsCount: report.errors.length,
+        timedOutModules: report.timedOutModules || [],
       });
     })
     .catch((err) => {
@@ -333,8 +353,12 @@ app.get('/api/health', (_req, res) => {
       queuedAudits: jobQueue.length,
       maxQueuedAudits: MAX_QUEUED_AUDITS,
       maxLinksPerScan: MAX_LINKS_PER_SCAN,
-      maxViewportsPerScan: DEFAULT_SMART_MAX_VIEWPORTS,
+      defaultSmartViewports: DEFAULT_SMART_MAX_VIEWPORTS,
+      maxViewportsPerScan: MAX_SMART_VIEWPORTS,
       maxScanDurationSec: Math.round(MAX_SCAN_DURATION_MS / 1000),
+      stageTimeoutsSec: Object.fromEntries(
+        Object.entries(STAGE_TIMEOUTS).map(([k, v]) => [k, Math.round(v / 1000)]),
+      ),
       rateLimitMax: RATE_LIMIT_MAX_REQUESTS,
       rateLimitWindowSec: Math.round(RATE_LIMIT_WINDOW_MS / 1000),
     },
@@ -464,8 +488,10 @@ app.post('/api/audits', async (req: Request, res: Response) => {
     skipWave: Boolean(body.skipWave),
     includeScreenshots: body.includeScreenshots !== false,
     maxLinks: Math.max(1, Math.min(Number(body.maxLinks) || MAX_LINKS_PER_SCAN, MAX_LINKS_PER_SCAN)),
-    timeoutMs: Math.max(10_000, Math.min(Number(body.timeoutMs) || 30_000, MAX_SCAN_DURATION_MS)),
+    maxViewports: Math.max(1, Math.min(Number(body.maxViewports) || DEFAULT_SMART_MAX_VIEWPORTS, MAX_SMART_VIEWPORTS)),
+    timeoutMs: Math.max(10_000, Math.min(Number(body.timeoutMs) || STAGE_TIMEOUTS.navigation, MAX_SCAN_DURATION_MS)),
     maxScanDurationMs: MAX_SCAN_DURATION_MS,
+    stageTimeouts: STAGE_TIMEOUTS,
     allowPrivateUrls: ALLOW_PRIVATE_URLS,
     allowedHosts: ALLOWED_HOSTS,
     ...validatedOptions,

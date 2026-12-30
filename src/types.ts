@@ -69,6 +69,17 @@ export interface ScoringMetadata {
 export type ViewportMode = 'smart' | 'device' | 'custom';
 export type ViewportOrientation = 'portrait' | 'landscape';
 
+export interface StageTimeoutsConfig {
+  navigation?: number;
+  accessibility?: number;
+  media?: number;
+  links?: number;
+  seo?: number;
+  responsive?: number;
+  lighthouse?: number;
+  ai?: number;
+}
+
 export interface AuditOptions {
   url: string;
   skipLighthouse?: boolean;
@@ -80,11 +91,13 @@ export interface AuditOptions {
   skipAxe?: boolean;
   skipWave?: boolean;
   maxLinks?: number;
+  maxViewports?: number;
   waveApiKey?: string;
   geminiApiKey?: string;
   geminiModel?: string;
   includeScreenshots?: boolean;
   timeoutMs?: number;
+  stageTimeouts?: StageTimeoutsConfig;
   allowPrivateUrls?: boolean;
   allowedHosts?: string[];
   wcagVersion?: '2.0' | '2.1' | '2.2';
@@ -100,11 +113,12 @@ export interface AuditOptions {
 
 export interface ProgressEvent {
   module: AuditModuleId | 'orchestrator';
-  status: 'pending' | 'running' | 'completed' | 'skipped' | 'failed';
+  status: 'pending' | 'running' | 'completed' | 'skipped' | 'failed' | 'incomplete';
   message: string;
   progress: number; // 0..100 computed from actual completed stages
   completedStages?: number;
   totalStages?: number;
+  elapsedMs?: number;
   timestamp: string;
 }
 
@@ -242,6 +256,12 @@ export interface ViewportResult {
 export interface ViewportsAuditResult {
   mode?: ViewportMode;
   viewports: ViewportResult[];
+  failedViewports?: Array<{
+    label: string;
+    width: number;
+    height: number;
+    reason: string;
+  }>;
   hasViewportMeta: boolean;
   viewportMetaContent: string | null;
   discoveredBreakpoints?: number[];
@@ -601,7 +621,12 @@ export interface AuditReport {
     wcagLevel: 'A' | 'AA' | 'AAA';
     viewportMode: ViewportMode;
     maxLinks: number;
+    maxViewports?: number;
   };
+  /** True when one or more enabled categories timed out or could not finish. */
+  isPartial?: boolean;
+  incompleteCategories?: string[];
+  timedOutModules?: string[];
   /** Proprietary SitePulse quality indicator (0–100), or null when no categories are available. Not WCAG certification. */
   overallScore: number | null;
   overallGrade: string;

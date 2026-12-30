@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SitePulse — Automated WCAG 2.2, Performance &amp; SEO Audits</title>
+  <title>SitePulse — Automated Accessibility, Responsive &amp; Quality Audits</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Ccircle cx='14.5' cy='14.5' r='6.5' fill='none' stroke='%232DD4BF' stroke-width='2.4'/%3E%3Cpath d='M19.5 19.5L24 24' stroke='%232DD4BF' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M12 14.7l1.8 1.8 3.6-3.8' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-  <meta name="description" content="SitePulse automates WCAG 2.2 accessibility (axe-core & WAVE), desktop/tablet/mobile viewport captures, image optimization checks, broken link detection, Lighthouse performance, SEO, AI fixes, and HTML/JSON reports." />
+  <meta name="description" content="SitePulse automates WCAG 2.0–2.2 accessibility checks, Smart Scan responsive testing, media & link validation, SEO essentials, optional Lighthouse performance audits, and actionable remediation." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -26,15 +26,13 @@
         </svg>
         <div class="brand-text">
           <span class="brand-name">SitePulse</span>
-          <span class="brand-sub">WCAG 2.2 · Performance · AI</span>
+          <span class="brand-sub">Web Quality Auditor</span>
         </div>
       </a>
 
-      <div class="topbar-actions">
-        <div class="status-chips" id="integrationChips" aria-label="Integration status">
-          <span class="chip" id="chipWave"><span class="status-dot"></span><span>Checks: Checking…</span></span>
-          <span class="chip" id="chipAi"><span class="status-dot"></span><span>AI: Checking…</span></span>
-        </div>
+      <nav class="topbar-nav" aria-label="Primary navigation">
+        <button type="button" class="nav-link" data-info-modal="about">About</button>
+        <button type="button" class="nav-link" data-info-modal="how-it-works">How It Works</button>
         <button type="button" class="btn btn-ghost" id="openHistoryBtn" aria-expanded="false" aria-controls="historyDrawer">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M3 12a9 9 0 1 0 3-6.7L3 8" stroke-linecap="round" stroke-linejoin="round" />
@@ -44,7 +42,7 @@
           <span>History</span>
           <span class="history-count tabular" id="historyCount">0</span>
         </button>
-      </div>
+      </nav>
     </div>
   </header>
 
@@ -53,7 +51,7 @@
     <section class="launcher enter-up" id="launcherSection" aria-labelledby="launcher-heading">
       <div class="launcher-copy">
         <h1 id="launcher-heading" class="page-title">Clarity for every URL you ship.</h1>
-        <p class="page-subtitle">Run automated WCAG 2.2 accessibility scans, desktop/tablet/mobile UI captures, image &amp; link audits, Lighthouse vitals, SEO checks, and AI-guided code fixes in one pass.</p>
+        <p class="page-subtitle">Run automated WCAG accessibility checks, adaptive responsive captures, media and link audits, SEO essentials, optional Lighthouse vitals, and actionable remediation in one pass.</p>
       </div>
 
       <form id="auditForm" class="audit-form" novalidate>
@@ -82,130 +80,193 @@
           </button>
         </div>
 
-        <div class="config-row" aria-label="Scan standard and viewport mode">
-          <label class="config-field" for="optWcagVersion">
-            <span>WCAG Version</span>
-            <select id="optWcagVersion" class="select-input">
-              <option value="2.0">WCAG 2.0</option>
-              <option value="2.1">WCAG 2.1</option>
-              <option value="2.2" selected>WCAG 2.2</option>
-            </select>
-          </label>
-          <label class="config-field" for="optWcagLevel">
-            <span>Conformance Level</span>
-            <select id="optWcagLevel" class="select-input">
-              <option value="A">Level A</option>
-              <option value="AA" selected>Level AA</option>
-              <option value="AAA">Level AAA</option>
-            </select>
-          </label>
-          <label class="config-field" for="optViewportMode">
-            <span>Responsive Mode</span>
-            <select id="optViewportMode" class="select-input">
-              <option value="smart" selected>Smart Scan (Breakpoints)</option>
-              <option value="device">Device Simulation</option>
-              <option value="custom">Custom Viewport</option>
-            </select>
-          </label>
-        </div>
-
-        <div id="customViewportFields" class="sub-config-row" hidden>
-          <label class="config-field" for="optViewportWidth">
-            <span>Width (px)</span>
-            <input type="number" id="optViewportWidth" min="200" max="3840" value="1280" class="num-input num-input-wide tabular" />
-          </label>
-          <label class="config-field" for="optViewportHeight">
-            <span>Height (px)</span>
-            <input type="number" id="optViewportHeight" min="200" max="2560" value="720" class="num-input num-input-wide tabular" />
-          </label>
-          <label class="config-field" for="optViewportOrientation">
-            <span>Orientation</span>
-            <select id="optViewportOrientation" class="select-input">
-              <option value="landscape" selected>Landscape</option>
-              <option value="portrait">Portrait</option>
-            </select>
-          </label>
-        </div>
-
-        <div id="deviceViewportFields" class="sub-config-row" hidden>
-          <span class="config-field" style="margin-right:4px;"><span>Devices</span></span>
-          <div class="device-checks" id="deviceCheckboxes">
-            <label class="checkbox-item"><input type="checkbox" value="iPhone 14" checked /><span>iPhone 14</span></label>
-            <label class="checkbox-item"><input type="checkbox" value="Pixel 7" checked /><span>Pixel 7</span></label>
-            <label class="checkbox-item"><input type="checkbox" value="iPad Pro 11" checked /><span>iPad Pro 11</span></label>
-            <label class="checkbox-item"><input type="checkbox" value="Desktop Chrome" checked /><span>Desktop Chrome</span></label>
-            <label class="checkbox-item"><input type="checkbox" value="Desktop Safari" /><span>Desktop Safari</span></label>
-          </div>
-        </div>
-
-        <div class="form-footer">
+        <div class="config-summary-bar">
+          <p class="config-summary" id="configSummary" aria-live="polite">WCAG 2.2 AA · Smart Scan · 6 checks enabled</p>
           <button type="button" id="toggleOptionsBtn" class="text-btn" aria-expanded="false" aria-controls="advancedOptions">
-            <span>Audit options</span>
+            <span>Audit Options</span>
             <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
               <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </button>
-          <span class="form-error" id="formError" role="alert"></span>
         </div>
 
+        <div id="formError" class="form-error" role="alert"></div>
+
+        <!-- Reorganized Audit Options Accordion -->
         <div id="advancedOptions" class="accordion" data-open="false" aria-hidden="true" inert>
           <div class="accordion-inner">
-            <div class="options-panel" role="group" aria-label="Audit categories">
-              <label class="checkbox-item">
-                <input type="checkbox" id="optAccessibility" checked />
-                <span>Accessibility Compliance</span>
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" id="optViewports" checked />
-                <span>Responsive &amp; Visual Quality</span>
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" id="optImages" checked />
-                <span>Media &amp; Asset Quality</span>
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" id="optLinks" checked />
-                <span>Link Integrity &amp; Network Health</span>
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" id="optSeo" checked />
-                <span>SEO Essentials</span>
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" id="optLighthouse" />
-                <span>Performance &amp; Core Web Vitals</span>
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" id="optAi" checked />
-                <span>Smart Remediation</span>
-              </label>
-              <label class="max-links-item" for="optMaxLinks">
-                <span>Max links</span>
-                <input type="number" id="optMaxLinks" min="5" max="50" value="40" class="num-input tabular" />
-              </label>
+            <div class="options-sections">
+              <!-- A. Accessibility Settings -->
+              <fieldset class="options-group">
+                <legend class="options-group-title"><span class="group-index">A</span>Accessibility Settings</legend>
+                <div class="options-grid-2">
+                  <label class="config-field" for="optWcagVersion">
+                    <span>WCAG Version</span>
+                    <select id="optWcagVersion" class="select-input">
+                      <option value="2.0">WCAG 2.0</option>
+                      <option value="2.1">WCAG 2.1</option>
+                      <option value="2.2" selected>WCAG 2.2</option>
+                    </select>
+                  </label>
+                  <label class="config-field" for="optWcagLevel">
+                    <span>Conformance Level</span>
+                    <select id="optWcagLevel" class="select-input">
+                      <option value="A">Level A</option>
+                      <option value="AA" selected>Level AA</option>
+                      <option value="AAA">Level AAA</option>
+                    </select>
+                  </label>
+                </div>
+              </fieldset>
+
+              <!-- B. Responsive Testing -->
+              <fieldset class="options-group">
+                <legend class="options-group-title"><span class="group-index">B</span>Responsive Testing</legend>
+                <div class="responsive-field-wrap">
+                  <div class="label-with-info">
+                    <label for="optViewportMode" class="field-label-text">Responsive Mode</label>
+                    <button
+                      type="button"
+                      id="smartScanInfoBtn"
+                      class="info-btn"
+                      aria-label="About Smart Scan"
+                      aria-expanded="false"
+                      aria-controls="responsiveModeTooltip"
+                    >
+                      <span aria-hidden="true">i</span>
+                    </button>
+                  </div>
+                  <select id="optViewportMode" class="select-input select-input-full">
+                    <option value="smart" selected>Smart Scan (Recommended)</option>
+                    <option value="device">Device Simulation</option>
+                    <option value="custom">Custom Viewport</option>
+                  </select>
+                  <p id="responsiveModeDesc" class="field-help">Automatically tests relevant screen widths and responsive layout transitions.</p>
+                  <div id="responsiveModeTooltip" class="info-popover" role="tooltip" hidden>
+                    Smart Scan identifies accessible CSS breakpoints and tests selected viewport widths around them. It helps detect horizontal overflow, clipped content, and potential touch-target issues. It samples relevant widths rather than testing every possible screen size.
+                  </div>
+                </div>
+
+                <div id="customViewportFields" class="sub-config-row" hidden>
+                  <label class="config-field" for="optViewportWidth">
+                    <span>Width (px)</span>
+                    <input type="number" id="optViewportWidth" min="200" max="3840" value="1280" class="num-input num-input-wide tabular" />
+                  </label>
+                  <label class="config-field" for="optViewportHeight">
+                    <span>Height (px)</span>
+                    <input type="number" id="optViewportHeight" min="200" max="2560" value="720" class="num-input num-input-wide tabular" />
+                  </label>
+                  <label class="config-field" for="optViewportOrientation">
+                    <span>Orientation</span>
+                    <select id="optViewportOrientation" class="select-input">
+                      <option value="landscape" selected>Landscape</option>
+                      <option value="portrait">Portrait</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div id="deviceViewportFields" class="sub-config-row" hidden>
+                  <span class="config-field-inline">Devices</span>
+                  <div class="device-checks" id="deviceCheckboxes">
+                    <label class="checkbox-item"><input type="checkbox" value="iPhone 14" checked /><span>iPhone 14</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="Pixel 7" checked /><span>Pixel 7</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="iPad Pro 11" checked /><span>iPad Pro 11</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="Desktop Chrome" checked /><span>Desktop Chrome</span></label>
+                    <label class="checkbox-item"><input type="checkbox" value="Desktop Safari" /><span>Desktop Safari</span></label>
+                  </div>
+                </div>
+              </fieldset>
+
+              <!-- C. Audit Categories -->
+              <fieldset class="options-group options-group-full">
+                <legend class="options-group-title"><span class="group-index">C</span>Audit Categories</legend>
+                <div class="category-checks-grid">
+                  <label class="checkbox-item">
+                    <input type="checkbox" id="optAccessibility" checked />
+                    <span>Accessibility Compliance</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" id="optViewports" checked />
+                    <span>Responsive &amp; Visual Quality</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" id="optImages" checked />
+                    <span>Media &amp; Asset Quality</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" id="optLinks" checked />
+                    <span>Link Integrity &amp; Network Health</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" id="optSeo" checked />
+                    <span>SEO Essentials</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" id="optLighthouse" />
+                    <span>Performance &amp; Core Web Vitals</span>
+                  </label>
+                  <label class="checkbox-item">
+                    <input type="checkbox" id="optAi" checked />
+                    <span>Smart Remediation</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <!-- D. Advanced Settings -->
+              <fieldset class="options-group options-group-full">
+                <legend class="options-group-title"><span class="group-index">D</span>Advanced Settings</legend>
+                <div class="options-grid-2">
+                  <label class="config-field" for="optMaxLinks">
+                    <span>Maximum Links</span>
+                    <input type="number" id="optMaxLinks" min="5" max="50" value="40" class="num-input num-input-wide tabular" />
+                  </label>
+                  <label class="config-field" for="optMaxViewports">
+                    <span>Maximum Viewports (Smart Scan)</span>
+                    <input type="number" id="optMaxViewports" min="1" max="8" value="5" class="num-input num-input-wide tabular" />
+                  </label>
+                </div>
+              </fieldset>
             </div>
           </div>
         </div>
       </form>
     </section>
 
+    <!-- Timeout / Partial / Error Experience -->
+    <section id="scanAlertCard" class="card alert-card" hidden role="alert" aria-live="assertive">
+      <div class="alert-card-head">
+        <div>
+          <div class="eyebrow alert-eyebrow" id="scanAlertEyebrow">Scan Notice</div>
+          <h2 class="section-title alert-title" id="scanAlertTitle">Some checks took longer than expected.</h2>
+          <p class="alert-message" id="scanAlertMessage"></p>
+          <ul id="scanAlertDetails" class="alert-details" hidden></ul>
+        </div>
+      </div>
+      <div class="alert-actions">
+        <button type="button" class="btn btn-primary btn-sm" id="retryScanBtn">Retry Scan</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="retryFailedBtn" hidden>Retry Failed Checks</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="viewPartialBtn" hidden>View Partial Results</button>
+      </div>
+    </section>
+
     <!-- Live Progress Section -->
     <section id="progressSection" class="card progress-card enter-up" hidden aria-live="polite">
       <div class="progress-head">
-        <div>
-          <div class="eyebrow">Live Scan</div>
+        <div class="progress-main">
+          <div class="eyebrow" id="progressEyebrow">Live Scan</div>
           <h2 class="section-title progress-title">Auditing <span class="mono" id="progressUrl"></span></h2>
           <p class="progress-sub" id="progressMessage">Preparing audit pipeline…</p>
+          <div class="progress-meta-pills">
+            <span class="meta-pill tabular" id="progressStageCount">0 / 0 stages completed</span>
+            <span class="meta-pill tabular" id="progressElapsed">Elapsed: 00:00</span>
+            <span class="meta-pill" id="progressStatePill">Running</span>
+          </div>
         </div>
         <div class="progress-right">
-          <div class="progress-pct-wrap">
-            <div class="progress-pct tabular" id="progressPct">0%</div>
-            <div class="stage-meta tabular" id="progressStageCount">0 / 0 stages</div>
-          </div>
           <button type="button" class="btn btn-secondary btn-sm" id="cancelAuditBtn">Cancel Scan</button>
         </div>
       </div>
-      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Completed audit stages" id="progressBar">
         <div class="progress-fill" id="progressFill"></div>
       </div>
       <ul class="stage-list" id="stageList"></ul>
@@ -216,12 +277,12 @@
       <article class="cap-card enter-up" style="--delay:60ms">
         <div class="cap-index mono">01</div>
         <h2>Accessibility Compliance</h2>
-        <p>Configurable WCAG 2.0 / 2.1 / 2.2 (A / AA / AAA) checks via <code>axe-core</code> plus optional WebAIM WAVE API or labeled supplemental checks.</p>
+        <p>Configurable WCAG 2.0 / 2.1 / 2.2 (A / AA / AAA) checks via <code>axe-core</code> plus supplemental SitePulse inspections or optional licensed WAVE API.</p>
       </article>
       <article class="cap-card enter-up" style="--delay:120ms">
         <div class="cap-index mono">02</div>
         <h2>Responsive &amp; Visual Quality</h2>
-        <p>Smart breakpoint discovery, Playwright device simulation, and custom viewports with annotated screenshots, overflow, overlap, and target-size checks.</p>
+        <p>Smart Scan breakpoint sampling, Playwright device profiles, and custom viewports with bounded screenshots, overflow, overlap, and target-size checks.</p>
       </article>
       <article class="cap-card enter-up" style="--delay:180ms">
         <div class="cap-index mono">03</div>
@@ -231,12 +292,56 @@
       <article class="cap-card enter-up" style="--delay:240ms">
         <div class="cap-index mono">04</div>
         <h2>Smart Remediation &amp; Exports</h2>
-        <p>Evidence-based <strong>Rule-Based</strong> and <strong>AI-Assisted</strong> fixes with HTML, CSS, JavaScript, and Drupal Twig snippets plus HTML, JSON, and CSV exports.</p>
+        <p>Evidence-based <strong>Built-in Rules</strong> and optional <strong>AI-Assisted</strong> fixes with HTML, CSS, JavaScript, and Drupal Twig snippets plus HTML, JSON, and CSV exports.</p>
       </article>
+    </section>
+
+    <!-- Expandable Scan Technology Panel -->
+    <section class="tech-panel-wrap" aria-label="Scan technology details">
+      <button type="button" class="tech-toggle" id="toggleTechBtn" aria-expanded="false" aria-controls="scanTechPanel">
+        <span class="tech-toggle-title">
+          <span class="status-dot tech-dot" aria-hidden="true"></span>
+          <span>Scan Technology</span>
+        </span>
+        <span class="tech-toggle-hint" id="techSummaryHint">View active engines &amp; remediation mode</span>
+        <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+          <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      <div id="scanTechPanel" class="accordion tech-accordion" data-open="false" aria-hidden="true" inert>
+        <div class="accordion-inner">
+          <div class="tech-grid">
+            <div class="tech-card">
+              <div class="tech-card-head">
+                <span class="tech-label">Accessibility Engine</span>
+                <span class="tech-status" id="techA11yStatus"><span class="status-dot"></span>Checking…</span>
+              </div>
+              <div class="tech-value" id="techA11yValue">axe-core + Supplemental Checks</div>
+              <p class="tech-desc" id="techA11yDesc">Additional SitePulse accessibility inspections that complement axe-core. Some findings require manual verification.</p>
+            </div>
+            <div class="tech-card">
+              <div class="tech-card-head">
+                <span class="tech-label">Fix Suggestions</span>
+                <span class="tech-status" id="techFixStatus"><span class="status-dot"></span>Checking…</span>
+              </div>
+              <div class="tech-value" id="techFixValue">Built-in Rules</div>
+              <p class="tech-desc" id="techFixDesc">Code recommendations generated using predefined remediation patterns without requiring an AI API.</p>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Loaded Report View -->
     <section id="reportSection" hidden aria-label="Audit report">
+      <div id="partialReportBanner" class="card partial-banner" hidden role="status">
+        <div>
+          <strong>Partial Report — Some categories did not finish.</strong>
+          <p id="partialReportDesc" class="partial-banner-text"></p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="partialRetryFailedBtn">Retry Failed Checks</button>
+      </div>
+
       <div class="card report-banner enter-up">
         <div class="banner-info">
           <div class="eyebrow">Audit Report · <span id="reportPrivacyLabel">Private</span></div>
@@ -298,8 +403,39 @@
 
   <footer class="site-footer">
     <div class="site-footer-inner">
-      <span id="footerPrivacyText"><strong>SitePulse</strong> — Private-by-default scans auto-expire after 24 hours. Scores are proprietary quality indicators, not WCAG certification.</span>
-      <span class="mono footer-meta">WCAG 2.0–2.2 · axe-core · Optional WAVE · Lighthouse</span>
+      <div class="footer-grid">
+        <div class="footer-col">
+          <h2 class="footer-heading">Product</h2>
+          <ul class="footer-links">
+            <li><button type="button" class="footer-link-btn" data-info-modal="about">About SitePulse</button></li>
+            <li><button type="button" class="footer-link-btn" data-info-modal="how-it-works">How It Works</button></li>
+            <li><a href="#emptyState" class="footer-link" id="footerFeaturesLink">Features</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h2 class="footer-heading">Resources</h2>
+          <ul class="footer-links">
+            <li><a href="https://www.w3.org/TR/WCAG22/" target="_blank" rel="noopener noreferrer" class="footer-link">WCAG Guidelines</a></li>
+            <li><a href="https://github.com/dequelabs/axe-core" target="_blank" rel="noopener noreferrer" class="footer-link">axe-core Documentation</a></li>
+            <li><a href="https://developer.chrome.com/docs/lighthouse/overview/" target="_blank" rel="noopener noreferrer" class="footer-link">Lighthouse Documentation</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h2 class="footer-heading">Information</h2>
+          <ul class="footer-links">
+            <li><button type="button" class="footer-link-btn" data-info-modal="privacy">Privacy</button></li>
+            <li><button type="button" class="footer-link-btn" data-info-modal="terms">Terms of Use</button></li>
+            <li><button type="button" class="footer-link-btn" data-info-modal="limitations">Limitations</button></li>
+          </ul>
+        </div>
+      </div>
+
+      <p class="footer-disclaimer" id="footerPrivacyText">SitePulse provides automated website quality assessments. Results are informational and do not constitute accessibility certification. Manual testing is recommended.</p>
+
+      <div class="footer-bottom">
+        <span>© <span id="footerYear">2026</span> SitePulse</span>
+        <span>Built for better web experiences.</span>
+      </div>
     </div>
   </footer>
 
@@ -316,6 +452,18 @@
     <p class="history-privacy-note">Stored locally in this browser with private access tokens. Server history is non-enumerable and reports expire automatically.</p>
     <div id="historyList" class="history-list"></div>
   </aside>
+
+  <!-- Information Dialog (About / How It Works / Privacy / Terms / Limitations) -->
+  <div id="infoModal" class="lightbox" hidden role="dialog" aria-modal="true" aria-labelledby="infoModalTitle">
+    <div class="lightbox-backdrop" id="infoModalBackdrop"></div>
+    <div class="info-modal-panel">
+      <div class="lightbox-head">
+        <strong id="infoModalTitle">About SitePulse</strong>
+        <button type="button" class="btn btn-ghost btn-sm" id="infoModalCloseBtn">Close</button>
+      </div>
+      <div class="info-modal-body" id="infoModalBody"></div>
+    </div>
+  </div>
 
   <!-- Screenshot Lightbox Modal -->
   <div id="lightbox" class="lightbox" data-open="false" hidden role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
