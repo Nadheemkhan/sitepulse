@@ -35,11 +35,79 @@ const TABS = [
 const RING_CIRCUMFERENCE = 2 * Math.PI * 33;
 const HISTORY_STORAGE_KEY = 'sitepulse_private_history';
 
+const RESPONSIVE_MODE_DESCRIPTIONS = {
+  smart: 'Automatically tests relevant screen widths and responsive layout transitions.',
+  device: 'Test representative mobile, tablet, and desktop device profiles.',
+  custom: 'Specify an exact viewport width and height.',
+};
+
+const INFO_MODALS = {
+  about: {
+    title: 'About SitePulse',
+    html: `
+      <h3>Unified Website Quality Auditing</h3>
+      <p>SitePulse helps developers, designers, and QA teams audit accessibility, responsive layouts, media quality, link integrity, technical SEO, and optional Core Web Vitals from a single URL.</p>
+      <ul>
+        <li>Built on <strong>Playwright</strong>, <strong>axe-core</strong>, optional <strong>Lighthouse</strong>, and evidence-based rule heuristics.</li>
+        <li>No registration or user-supplied API keys required for anonymous public scans.</li>
+        <li>Produces actionable remediation guidance with HTML, CSS, JavaScript, and Drupal Twig snippets.</li>
+      </ul>`,
+  },
+  'how-it-works': {
+    title: 'How It Works',
+    html: `
+      <h3>Evidence-Based Audit Pipeline</h3>
+      <ul>
+        <li><strong>1. Safe Navigation:</strong> Opens the target URL in an isolated Chromium context using bounded <code>domcontentloaded</code> waits and SSRF protection.</li>
+        <li><strong>2. Accessibility &amp; Quality Checks:</strong> Runs <code>axe-core</code> for your selected WCAG version/level, supplemental SitePulse accessibility checks, media checks, link checks, and SEO checks with independent stage timeouts.</li>
+        <li><strong>3. Responsive Testing:</strong> Samples relevant breakpoint widths (default 5 in Smart Scan) while reusing browser contexts and preserving partial results if a viewport or stage times out.</li>
+        <li><strong>4. Remediation &amp; Private Export:</strong> Groups deduplicated findings with severity, status, and confidence ratings, then generates private, expiring HTML, JSON, and CSV reports.</li>
+      </ul>`,
+  },
+  privacy: {
+    title: 'Privacy Policy Summary',
+    html: `
+      <h3>Private by Default</h3>
+      <ul>
+        <li>Each scan report is protected by a random access token. Only its SHA-256 hash is stored on the server.</li>
+        <li>Server-side audit history is non-enumerable. Your browser keeps your recent scan links locally in <code>localStorage</code>.</li>
+        <li>Anonymous reports expire automatically after the configured retention window (default <strong>24 hours</strong>) and can be deleted immediately from the report banner.</li>
+        <li>Optional read-only share links can be created and revoked at any time by the report owner.</li>
+      </ul>`,
+  },
+  terms: {
+    title: 'Terms of Use',
+    html: `
+      <h3>Responsible Scanning</h3>
+      <ul>
+        <li>Only scan publicly accessible websites or staging environments you own or have permission to test.</li>
+        <li>SitePulse blocks private, loopback, internal, and cloud metadata addresses on public servers and never bypasses WAF, login, or bot protections.</li>
+        <li>Rate limits, concurrency caps, and stage timeouts protect both target sites and shared scanner infrastructure.</li>
+      </ul>`,
+  },
+  limitations: {
+    title: 'Known Limitations',
+    html: `
+      <h3>What Automated Audits Cannot Guarantee</h3>
+      <ul>
+        <li>Automated accessibility checks detect only a subset of WCAG success criteria and <strong>cannot certify compliance</strong>. Manual keyboard, screen-reader, and cognitive reviews remain required.</li>
+        <li>Smart Scan samples relevant responsive widths (default 5, max 8) from accessible CSS media queries; cross-origin stylesheets and dynamic JS breakpoints may not be discoverable.</li>
+        <li>External websites behind bot protection or WAF rules may return access-denied errors rather than scan results.</li>
+        <li>If a category exceeds its stage timeout, it is marked incomplete (score <code>N/A</code>) rather than fabricated.</li>
+      </ul>`,
+  },
+};
+
 const state = {
   report: null,
   currentToken: null,
   currentRole: null,
   activeJob: null,
+  lastAuditPayload: null,
+  partialReportInfo: null,
+  incompleteModules: [],
+  elapsedTimer: null,
+  scanStartedAtMs: 0,
   activeTab: 'overview',
   a11yFilter: 'all',
   aiFilter: 'all',
@@ -220,7 +288,10 @@ function trapFocus(event, container) {
 }
 
 async function init() {
+  const yearNode = el('footerYear');
+  if (yearNode) yearNode.textContent = String(new Date().getFullYear());
   bindEvents();
+  updateConfigSummary();
   await Promise.all([loadHealth(), loadHistory()]);
   const params = new URLSearchParams(window.location.search);
   const sharedReportId = params.get('report');
@@ -230,24 +301,152 @@ async function init() {
   }
 }
 
+function setAccordionOpen(panelId, btnId, open) {
+  const panel = el(panelId);
+  const btn = el(btnId);
+  if (!panel || !btn) return;
+  panel.setAttribute('data-open', String(open));
+  panel.setAttribute('aria-hidden', String(!open));
+  panel.inert = !open;
+  btn.setAttribute('aria-expanded', String(open));
+}
+
+function toggleSmartScanTooltip(force) {
+  const tip = el('responsiveModeTooltip');
+  const btn = el('smartScanInfoBtn');
+  if (!tip || !btn) return;
+  const next = typeof force === 'boolean' ? force : tip.hidden;
+  tip.hidden = !next;
+  btn.setAttribute('aria-expanded', String(next));
+}
+
+function updateConfigSummary() {
+  const summary = el('configSummary');
+  if (!summary) return;
+  const wcagVer = el('optWcagVersion')?.value || '2.2';
+  const wcagLvl = el('optWcagLevel')?.value || 'AA';
+  const vpMode = el('optViewportMode')?.value || 'smart';
+  const modeShort = vpMode === 'device' ? 'Device Simulation' : vpMode === 'custom' ? 'Custom Viewport' : 'Smart Scan';
+  const catIds = [
+    'optAccessibility',
+    'optViewports',
+    'optImages',
+    'optLinks',
+    'optSeo',
+    'optLighthouse',
+    'optAi',
+  ];
+  const enabledCount = catIds.filter((id) => el(id)?.checked).length;
+  summary.textContent = `WCAG ${wcagVer} ${wcagLvl} · ${modeShort} · ${enabledCount} check${enabledCount === 1 ? '' : 's'} enabled`;
+}
+
+function openInfoModal(key) {
+  const entry = INFO_MODALS[key];
+  const modal = el('infoModal');
+  if (!entry || !modal) return;
+  state.lastFocusedBeforeDialog = document.activeElement;
+  el('infoModalTitle').textContent = entry.title;
+  el('infoModalBody').innerHTML = entry.html;
+  modal.hidden = false;
+  requestAnimationFrame(() => el('infoModalCloseBtn')?.focus());
+}
+
+function closeInfoModal() {
+  const modal = el('infoModal');
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  if (state.lastFocusedBeforeDialog && typeof state.lastFocusedBeforeDialog.focus === 'function') {
+    state.lastFocusedBeforeDialog.focus();
+    state.lastFocusedBeforeDialog = null;
+  }
+}
+
 function bindEvents() {
   const optionsPanel = el('advancedOptions');
   if (optionsPanel) optionsPanel.inert = optionsPanel.getAttribute('data-open') !== 'true';
   el('toggleOptionsBtn').addEventListener('click', () => {
-    const panel = el('advancedOptions');
-    const isOpen = panel.getAttribute('data-open') === 'true';
-    const next = !isOpen;
-    panel.setAttribute('data-open', String(next));
-    panel.setAttribute('aria-hidden', String(!next));
-    panel.inert = !next;
-    el('toggleOptionsBtn').setAttribute('aria-expanded', String(next));
+    const isOpen = el('advancedOptions').getAttribute('data-open') === 'true';
+    setAccordionOpen('advancedOptions', 'toggleOptionsBtn', !isOpen);
   });
 
-  el('optViewportMode').addEventListener('change', syncViewportModeFields);
+  const techPanel = el('scanTechPanel');
+  if (techPanel) techPanel.inert = techPanel.getAttribute('data-open') !== 'true';
+  el('toggleTechBtn')?.addEventListener('click', () => {
+    const isOpen = el('scanTechPanel').getAttribute('data-open') === 'true';
+    setAccordionOpen('scanTechPanel', 'toggleTechBtn', !isOpen);
+  });
+
+  el('optViewportMode').addEventListener('change', () => {
+    syncViewportModeFields();
+    updateConfigSummary();
+  });
   syncViewportModeFields();
+
+  // Dynamic summary updates whenever options change
+  [
+    'optWcagVersion',
+    'optWcagLevel',
+    'optAccessibility',
+    'optViewports',
+    'optImages',
+    'optLinks',
+    'optSeo',
+    'optLighthouse',
+    'optAi',
+  ].forEach((id) => el(id)?.addEventListener('change', updateConfigSummary));
+  el('optMaxViewports')?.addEventListener('change', (e) => {
+    e.currentTarget.dataset.touched = '1';
+  });
+
+  // Accessible Smart Scan tooltip/popover (click, touch, focus, Escape)
+  const infoBtn = el('smartScanInfoBtn');
+  if (infoBtn) {
+    let suppressNextFocusOpen = false;
+    let suppressTimer = null;
+    infoBtn.addEventListener('pointerdown', () => {
+      suppressNextFocusOpen = true;
+      if (suppressTimer) clearTimeout(suppressTimer);
+      suppressTimer = setTimeout(() => {
+        suppressNextFocusOpen = false;
+      }, 400);
+    });
+    infoBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressNextFocusOpen = false;
+      if (suppressTimer) clearTimeout(suppressTimer);
+      toggleSmartScanTooltip();
+    });
+    infoBtn.addEventListener('focus', () => {
+      if (suppressNextFocusOpen) {
+        suppressNextFocusOpen = false;
+        if (suppressTimer) clearTimeout(suppressTimer);
+        return;
+      }
+      toggleSmartScanTooltip(true);
+    });
+  }
+  document.addEventListener('click', (e) => {
+    const tip = el('responsiveModeTooltip');
+    const btn = el('smartScanInfoBtn');
+    if (tip && !tip.hidden && e.target !== btn && !btn?.contains(e.target) && !tip.contains(e.target)) {
+      toggleSmartScanTooltip(false);
+    }
+  });
+
+  // Header & footer info modal buttons
+  document.querySelectorAll('[data-info-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => openInfoModal(btn.dataset.infoModal));
+  });
+  el('infoModalCloseBtn')?.addEventListener('click', closeInfoModal);
+  el('infoModalBackdrop')?.addEventListener('click', closeInfoModal);
 
   el('auditForm').addEventListener('submit', onSubmitAudit);
   el('cancelAuditBtn')?.addEventListener('click', onCancelAudit);
+  el('retryScanBtn')?.addEventListener('click', onRetryScan);
+  el('retryFailedBtn')?.addEventListener('click', onRetryFailedChecks);
+  el('partialRetryFailedBtn')?.addEventListener('click', onRetryFailedChecks);
+  el('viewPartialBtn')?.addEventListener('click', onViewPartialResults);
   el('shareReportBtn')?.addEventListener('click', () => onToggleShare(true));
   el('revokeShareBtn')?.addEventListener('click', () => onToggleShare(false));
   el('copyShareBtn')?.addEventListener('click', onCopyShareLink);
@@ -261,12 +460,18 @@ function bindEvents() {
 
   document.addEventListener('keydown', (e) => {
     const lightbox = el('lightbox');
+    const infoModal = el('infoModal');
     const drawer = el('historyDrawer');
+    const tip = el('responsiveModeTooltip');
     if (e.key === 'Escape') {
-      if (!lightbox.hidden) closeLightbox();
+      if (tip && !tip.hidden) toggleSmartScanTooltip(false);
+      else if (!lightbox.hidden) closeLightbox();
+      else if (infoModal && !infoModal.hidden) closeInfoModal();
       else if (drawer.getAttribute('data-open') === 'true') toggleDrawer(false);
     } else if (!lightbox.hidden) {
       trapFocus(e, lightbox);
+    } else if (infoModal && !infoModal.hidden) {
+      trapFocus(e, infoModal);
     } else if (drawer.getAttribute('data-open') === 'true') {
       trapFocus(e, drawer);
     }
@@ -277,8 +482,12 @@ function syncViewportModeFields() {
   const mode = el('optViewportMode')?.value || 'smart';
   const customRow = el('customViewportFields');
   const deviceRow = el('deviceViewportFields');
+  const desc = el('responsiveModeDesc');
+  const maxVpWrap = el('optMaxViewports')?.closest('label');
   if (customRow) customRow.hidden = mode !== 'custom';
   if (deviceRow) deviceRow.hidden = mode !== 'device';
+  if (desc) desc.textContent = RESPONSIVE_MODE_DESCRIPTIONS[mode] || RESPONSIVE_MODE_DESCRIPTIONS.smart;
+  if (maxVpWrap) maxVpWrap.hidden = mode !== 'smart';
 }
 
 function toggleDrawer(open) {
@@ -337,36 +546,75 @@ async function loadHealth() {
   try {
     const res = await fetch('/api/health');
     const data = await res.json();
-    const wave = el('chipWave');
-    const ai = el('chipAi');
+    const a11yVal = el('techA11yValue');
+    const a11yDesc = el('techA11yDesc');
+    const a11yStatus = el('techA11yStatus');
+    const fixVal = el('techFixValue');
+    const fixDesc = el('techFixDesc');
+    const fixStatus = el('techFixStatus');
+    const hint = el('techSummaryHint');
+
     if (data.integrations?.waveConfigured) {
-      wave.innerHTML = '<span class="status-dot"></span><span>WAVE API: Enabled</span>';
-      wave.className = 'chip chip-active';
+      if (a11yVal) a11yVal.textContent = 'axe-core + WebAIM WAVE API';
+      if (a11yDesc) a11yDesc.textContent = 'Uses axe-core together with the licensed official WebAIM WAVE API. Manual verification is still recommended.';
+      if (a11yStatus) {
+        a11yStatus.className = 'tech-status is-active';
+        a11yStatus.innerHTML = '<span class="status-dot"></span>Licensed API Active';
+      }
     } else {
-      wave.innerHTML = '<span class="status-dot"></span><span>Checks: Supplemental</span>';
-      wave.className = 'chip chip-fallback';
+      if (a11yVal) a11yVal.textContent = 'axe-core + Supplemental Checks';
+      if (a11yDesc) a11yDesc.textContent = 'Additional SitePulse accessibility inspections that complement axe-core. Some findings require manual verification.';
+      if (a11yStatus) {
+        a11yStatus.className = 'tech-status is-local';
+        a11yStatus.innerHTML = '<span class="status-dot"></span>Built-in';
+      }
     }
+
     if (data.integrations?.azureOpenAiConfigured) {
-      ai.innerHTML = `<span class="status-dot"></span><span>AI: Azure (${esc(data.integrations.azureDeployment)})</span>`;
-      ai.className = 'chip chip-active';
+      if (fixVal) fixVal.textContent = 'AI-Assisted (Azure OpenAI)';
+      if (fixDesc) fixDesc.textContent = `Context-aware code suggestions powered by Azure OpenAI (${data.integrations.azureDeployment || 'configured'}). Always review AI-generated code.`;
+      if (fixStatus) {
+        fixStatus.className = 'tech-status is-active';
+        fixStatus.innerHTML = '<span class="status-dot"></span>AI Enabled';
+      }
     } else if (data.integrations?.geminiConfigured) {
-      ai.innerHTML = `<span class="status-dot"></span><span>AI: Gemini (${esc(data.integrations.geminiModel)})</span>`;
-      ai.className = 'chip chip-active';
+      if (fixVal) fixVal.textContent = 'AI-Assisted (Gemini)';
+      if (fixDesc) fixDesc.textContent = `Context-aware code suggestions powered by Google Gemini (${data.integrations.geminiModel || 'configured'}). Always review AI-generated code.`;
+      if (fixStatus) {
+        fixStatus.className = 'tech-status is-active';
+        fixStatus.innerHTML = '<span class="status-dot"></span>AI Enabled';
+      }
     } else {
-      ai.innerHTML = '<span class="status-dot"></span><span>Remediation: Rule-Based</span>';
-      ai.className = 'chip chip-fallback';
+      if (fixVal) fixVal.textContent = 'Built-in Rules';
+      if (fixDesc) fixDesc.textContent = 'Code recommendations generated using predefined remediation patterns without requiring an AI API.';
+      if (fixStatus) {
+        fixStatus.className = 'tech-status is-local';
+        fixStatus.innerHTML = '<span class="status-dot"></span>No API Key Required';
+      }
     }
-    if (data.privacy?.reportRetentionHours && el('footerPrivacyText')) {
-      const hrs = Number(data.privacy.reportRetentionHours);
-      const label = Number.isFinite(hrs) && hrs >= 1 ? `${hrs} hour${hrs === 1 ? '' : 's'}` : 'configured retention period';
-      el('footerPrivacyText').innerHTML = `<strong>SitePulse</strong> — Private-by-default scans auto-expire after ${esc(label)}. Scores are proprietary quality indicators, not WCAG certification.`;
+
+    if (hint) {
+      const a11yShort = data.integrations?.waveConfigured ? 'axe-core + WAVE API' : 'axe-core + Supplemental';
+      const fixShort = (data.integrations?.azureOpenAiConfigured || data.integrations?.geminiConfigured) ? 'AI-Assisted' : 'Built-in Rules';
+      hint.textContent = `${a11yShort} · ${fixShort}`;
     }
+
     if (data.capacity?.maxLinksPerScan && el('optMaxLinks')) {
       el('optMaxLinks').max = String(data.capacity.maxLinksPerScan);
     }
+    if (data.capacity?.maxViewportsPerScan && el('optMaxViewports')) {
+      el('optMaxViewports').max = String(data.capacity.maxViewportsPerScan);
+    }
+    if (data.capacity?.defaultSmartViewports && el('optMaxViewports') && !el('optMaxViewports').dataset.touched) {
+      el('optMaxViewports').value = String(data.capacity.defaultSmartViewports);
+    }
   } catch {
-    el('chipWave').innerHTML = '<span class="status-dot"></span><span>Checks: Offline</span>';
-    el('chipAi').innerHTML = '<span class="status-dot"></span><span>AI: Offline</span>';
+    if (el('techA11yStatus')) {
+      el('techA11yStatus').innerHTML = '<span class="status-dot"></span>Offline';
+    }
+    if (el('techFixStatus')) {
+      el('techFixStatus').innerHTML = '<span class="status-dot"></span>Offline';
+    }
   }
 }
 
@@ -387,7 +635,7 @@ async function loadHistory() {
           <span class="badge ${badgeCls(item.overallScore === null ? 'skipped' : item.overallScore >= 85 ? 'good' : item.overallScore >= 60 ? 'warn' : 'bad')}">${item.overallScore === null ? 'N/A' : `${item.overallScore} · ${esc(item.overallGrade)}`}</span>
         </div>
         <div class="history-meta mono">${esc(item.url)}</div>
-        <div class="history-meta">${new Date(item.completedAt).toLocaleString()} · ${item.totalIssues} finding(s)${item.expiresAt ? ` · Expires ${new Date(item.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
+        <div class="history-meta">${new Date(item.completedAt).toLocaleString()} · ${item.totalIssues} finding(s)${item.isPartial ? ' · Partial' : ''}${item.expiresAt ? ` · Expires ${new Date(item.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</div>
       </button>`
     )
     .join('');
@@ -422,15 +670,85 @@ async function openReportById(id, tokenOverride) {
   }
 }
 
-async function onSubmitAudit(event) {
-  event.preventDefault();
-  el('formError').textContent = '';
+function formatElapsed(ms) {
+  const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
+function startElapsedClock() {
+  stopElapsedClock();
+  state.scanStartedAtMs = Date.now();
+  const node = el('progressElapsed');
+  if (node) node.textContent = 'Elapsed: 00:00';
+  state.elapsedTimer = setInterval(() => {
+    if (node) node.textContent = `Elapsed: ${formatElapsed(Date.now() - state.scanStartedAtMs)}`;
+  }, 1000);
+}
+
+function stopElapsedClock(finalMs) {
+  if (state.elapsedTimer) {
+    clearInterval(state.elapsedTimer);
+    state.elapsedTimer = null;
+  }
+  const node = el('progressElapsed');
+  if (node && finalMs !== undefined) {
+    node.textContent = `Elapsed: ${formatElapsed(finalMs)}`;
+  }
+}
+
+function computeExpectedTotalStages(payload) {
+  return (
+    1 +
+    (payload.skipAxe ? 0 : 1) +
+    (payload.skipWave ? 0 : 1) +
+    (payload.skipImages ? 0 : 1) +
+    (payload.skipLinks ? 0 : 1) +
+    (payload.skipSeo ? 0 : 1) +
+    (payload.skipViewports ? 0 : 1) +
+    (payload.skipLighthouse ? 0 : 1) +
+    (payload.skipAi ? 0 : 1)
+  );
+}
+
+function hideScanAlert() {
+  const card = el('scanAlertCard');
+  if (card) card.hidden = true;
+}
+
+function showScanAlert({ title, message, details = [], isFatal = false, canRetryFailed = false, partialInfo = null }) {
+  const card = el('scanAlertCard');
+  if (!card) return;
+  card.hidden = false;
+  card.classList.toggle('is-fatal', Boolean(isFatal));
+  el('scanAlertEyebrow').textContent = partialInfo
+    ? 'Partial Results Available'
+    : (isFatal ? 'Scan Interrupted' : 'Scan Stopped');
+  el('scanAlertTitle').textContent = title;
+  el('scanAlertMessage').textContent = message;
+
+  const list = el('scanAlertDetails');
+  if (details.length > 0) {
+    list.hidden = false;
+    list.innerHTML = details.map((d) => `<li>${esc(d)}</li>`).join('');
+  } else {
+    list.hidden = true;
+    list.innerHTML = '';
+  }
+
+  el('retryScanBtn').hidden = !state.lastAuditPayload;
+  el('retryFailedBtn').hidden = !canRetryFailed || !state.lastAuditPayload;
+  el('viewPartialBtn').hidden = !partialInfo;
+  state.partialReportInfo = partialInfo;
+}
+
+function buildPayloadFromForm() {
   const rawUrl = el('urlInput').value.trim();
   if (!rawUrl) {
     el('formError').textContent = 'Please enter a URL to audit.';
     el('urlInput').focus();
-    return;
+    return null;
   }
 
   const a11yEnabled = el('optAccessibility') ? el('optAccessibility').checked : true;
@@ -446,6 +764,7 @@ async function onSubmitAudit(event) {
     skipSeo: !el('optSeo').checked,
     skipAi: !el('optAi').checked,
     maxLinks: Math.min(50, Math.max(1, Number(el('optMaxLinks').value) || 40)),
+    maxViewports: Math.min(8, Math.max(1, Number(el('optMaxViewports')?.value) || 5)),
     wcagVersion: el('optWcagVersion').value || '2.2',
     wcagLevel: el('optWcagLevel').value || 'AA',
     viewportMode,
@@ -461,16 +780,71 @@ async function onSubmitAudit(event) {
     ).map((cb) => cb.value);
     if (selectedDevices.length === 0) {
       el('formError').textContent = 'Select at least one device preset for Device Simulation mode.';
-      return;
+      setAccordionOpen('advancedOptions', 'toggleOptionsBtn', true);
+      return null;
     }
     payload.deviceNames = selectedDevices;
   }
+  return payload;
+}
+
+async function onSubmitAudit(event) {
+  event.preventDefault();
+  el('formError').textContent = '';
+  const payload = buildPayloadFromForm();
+  if (!payload) return;
+  await executeAudit(payload);
+}
+
+function onRetryScan() {
+  if (!state.lastAuditPayload) return;
+  executeAudit({ ...state.lastAuditPayload });
+}
+
+function onRetryFailedChecks() {
+  if (!state.lastAuditPayload) return;
+  const incomplete = new Set(
+    state.incompleteModules.length > 0 ? state.incompleteModules : (state.report?.timedOutModules || [])
+  );
+  if (incomplete.size === 0) {
+    executeAudit({ ...state.lastAuditPayload });
+    return;
+  }
+  const retryPayload = {
+    ...state.lastAuditPayload,
+    skipAxe: !incomplete.has('accessibility-axe'),
+    skipWave: !incomplete.has('accessibility-wave'),
+    skipViewports: !incomplete.has('viewports'),
+    skipImages: !incomplete.has('images'),
+    skipLinks: !incomplete.has('links-network'),
+    skipSeo: !incomplete.has('seo'),
+    skipLighthouse: !incomplete.has('lighthouse'),
+    skipAi: !incomplete.has('ai-remediation') && !incomplete.has('accessibility-axe') && !incomplete.has('viewports'),
+  };
+  executeAudit(retryPayload, { preserveLastPayload: true });
+}
+
+async function onViewPartialResults() {
+  if (!state.partialReportInfo) return;
+  const { reportId, token } = state.partialReportInfo;
+  await openReportById(reportId, token);
+}
+
+async function executeAudit(payload, { preserveLastPayload = false } = {}) {
+  if (!preserveLastPayload) {
+    state.lastAuditPayload = { ...payload };
+  }
+  state.incompleteModules = [];
+  state.partialReportInfo = null;
+  hideScanAlert();
+  el('formError').textContent = '';
 
   if (state.eventSource) {
     state.eventSource.close();
     state.eventSource = null;
   }
 
+  const totalExpected = computeExpectedTotalStages(payload);
   const btn = el('startAuditBtn');
   btn.disabled = true;
   btn.querySelector('.btn-label').textContent = 'Scanning…';
@@ -478,12 +852,17 @@ async function onSubmitAudit(event) {
   el('emptyState').hidden = true;
   el('reportSection').hidden = true;
   el('progressSection').hidden = false;
+  el('progressFill').classList.remove('stopped');
+  el('progressEyebrow').textContent = 'Live Scan';
+  el('progressStatePill').className = 'meta-pill';
+  el('progressStatePill').textContent = 'Running';
   el('launcherSection').classList.add('compact');
-  el('progressUrl').textContent = rawUrl;
+  el('progressUrl').textContent = payload.url;
   el('progressMessage').textContent = 'Starting audit job…';
-  updateProgressBar(0, 0, 0);
+  updateProgressBar(0, 0, totalExpected);
   state.stageStatuses = {};
   renderStages();
+  startElapsedClock();
 
   try {
     const res = await fetch('/api/audits', {
@@ -502,6 +881,7 @@ async function onSubmitAudit(event) {
     el('progressUrl').textContent = data.url;
     if (data.status === 'queued') {
       el('progressMessage').textContent = `Queued (#${data.queuePosition} waiting for an available scanner slot)…`;
+      el('progressStatePill').textContent = 'Queued';
     }
 
     const streamUrl = `${data.streamUrl}?token=${encodeURIComponent(data.accessToken)}`;
@@ -511,12 +891,18 @@ async function onSubmitAudit(event) {
     es.addEventListener('queued', (e) => {
       const qData = JSON.parse(e.data);
       el('progressMessage').textContent = qData.message || 'Queued for scanning…';
+      el('progressStatePill').textContent = 'Queued';
     });
 
     es.addEventListener('progress', (e) => {
       const ev = JSON.parse(e.data);
       updateProgressBar(ev.progress, ev.completedStages, ev.totalStages);
       el('progressMessage').textContent = ev.message;
+      el('progressStatePill').textContent =
+        ev.status === 'incomplete' ? 'Incomplete stage' : ev.status === 'running' ? 'Running' : 'Active';
+      if (ev.elapsedMs !== undefined) {
+        el('progressElapsed').textContent = `Elapsed: ${formatElapsed(ev.elapsedMs)}`;
+      }
       if (ev.module && ev.module !== 'orchestrator') {
         state.stageStatuses[ev.module] = ev.status;
         renderStages();
@@ -526,15 +912,35 @@ async function onSubmitAudit(event) {
     es.addEventListener('done', async (e) => {
       es.close();
       state.eventSource = null;
+      stopElapsedClock();
       const doneData = JSON.parse(e.data);
       const token = state.activeJob?.accessToken || data.accessToken;
       state.activeJob = null;
       btn.disabled = false;
       btn.querySelector('.btn-label').textContent = 'Run Audit';
-      const scoreText = doneData.overallScore === null || doneData.overallScore === undefined
-        ? 'N/A'
-        : `${doneData.overallScore}/100 (${doneData.overallGrade})`;
-      showToast(`Audit complete — ${scoreText}`);
+
+      const isPartial = Boolean(doneData.isPartial || (doneData.incompleteCategories?.length));
+      if (isPartial) {
+        state.incompleteModules = doneData.timedOutModules || [];
+        el('progressFill').classList.add('stopped');
+        el('progressStatePill').className = 'meta-pill is-warn';
+        el('progressStatePill').textContent = 'Partial';
+        showScanAlert({
+          title: 'Some checks took longer than expected.',
+          message: `Completed categories were preserved as a partial report. Incomplete categories are marked N/A instead of estimated.`,
+          details: (doneData.incompleteCategories || []).map((c) => `${c} did not finish within its stage timeout.`),
+          isFatal: false,
+          canRetryFailed: state.incompleteModules.length > 0,
+          partialInfo: { reportId: doneData.reportId, token },
+        });
+        showToast('Partial audit ready — some checks timed out');
+      } else {
+        const scoreText = doneData.overallScore === null || doneData.overallScore === undefined
+          ? 'N/A'
+          : `${doneData.overallScore}/100 (${doneData.overallGrade})`;
+        showToast(`Audit complete — ${scoreText}`);
+      }
+
       await openReportById(doneData.reportId, token);
       if (state.report) {
         upsertPrivateHistory({
@@ -545,6 +951,7 @@ async function onSubmitAudit(event) {
           overallScore: state.report.overallScore,
           overallGrade: state.report.overallGrade,
           totalIssues: state.report.summary?.totalIssues ?? 0,
+          isPartial: Boolean(state.report.isPartial),
           accessToken: token,
           expiresAt: doneData.expiresAt || null,
         });
@@ -556,17 +963,25 @@ async function onSubmitAudit(event) {
       es.close();
       state.eventSource = null;
       state.activeJob = null;
+      stopElapsedClock();
       let msg = 'Audit cancelled.';
       try {
         if (e.data) msg = JSON.parse(e.data).message || msg;
       } catch {
         // ignore
       }
+      el('progressFill').classList.add('stopped');
+      el('progressStatePill').className = 'meta-pill is-warn';
+      el('progressStatePill').textContent = 'Cancelled';
       el('progressMessage').textContent = msg;
-      el('formError').textContent = msg;
       el('progressSection').hidden = true;
       el('emptyState').hidden = false;
       el('launcherSection').classList.remove('compact');
+      showScanAlert({
+        title: 'Scan cancelled.',
+        message: msg,
+        isFatal: false,
+      });
       btn.disabled = false;
       btn.querySelector('.btn-label').textContent = 'Run Audit';
       showToast('Audit cancelled');
@@ -582,13 +997,37 @@ async function onSubmitAudit(event) {
       es.close();
       state.eventSource = null;
       state.activeJob = null;
-      el('formError').textContent = msg;
+      stopElapsedClock();
+      const timedOut = /timed out|timeout/i.test(msg);
+      const runningStage = Object.entries(state.stageStatuses).find(([, st]) => st === 'running');
+      if (runningStage) {
+        state.stageStatuses[runningStage[0]] = timedOut ? 'incomplete' : 'failed';
+        state.incompleteModules = [runningStage[0]];
+        renderStages();
+      }
+      el('progressFill').classList.add('stopped');
+      el('progressEyebrow').textContent = timedOut ? 'Scan Timed Out' : 'Scan Stopped';
+      el('progressStatePill').className = timedOut ? 'meta-pill is-warn' : 'meta-pill is-bad';
+      el('progressStatePill').textContent = timedOut ? 'Timed Out' : 'Stopped';
+      el('progressMessage').textContent = msg;
+      el('cancelAuditBtn').disabled = true;
+
+      showScanAlert({
+        title: timedOut ? 'Some checks took longer than expected.' : 'We could not complete this scan.',
+        message: timedOut
+          ? `${runningStage ? `${STAGES.find((s) => s.id === runningStage[0])?.label || runningStage[0]} exceeded its time limit. ` : ''}${msg}`
+          : msg,
+        isFatal: !timedOut,
+        canRetryFailed: timedOut && Boolean(runningStage),
+      });
       btn.disabled = false;
       btn.querySelector('.btn-label').textContent = 'Run Audit';
     });
   } catch (err) {
+    stopElapsedClock();
     state.activeJob = null;
-    el('formError').textContent = err.message || 'Failed to launch audit.';
+    const msg = err.message || 'Failed to launch audit.';
+    el('formError').textContent = msg;
     el('progressSection').hidden = true;
     el('emptyState').hidden = false;
     el('launcherSection').classList.remove('compact');
@@ -677,6 +1116,7 @@ async function onDeleteReport() {
     state.currentRole = null;
     el('shareBanner').hidden = true;
     el('reportSection').hidden = true;
+    hideScanAlert();
     el('emptyState').hidden = false;
     el('launcherSection').classList.remove('compact');
     showToast('Report deleted');
@@ -688,18 +1128,17 @@ async function onDeleteReport() {
 function updateProgressBar(pct, completedStages, totalStages) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct || 0)));
   el('progressFill').style.width = `${clamped}%`;
-  el('progressPct').textContent = `${clamped}%`;
   el('progressBar').setAttribute('aria-valuenow', String(clamped));
   const stageNode = el('progressStageCount');
   if (stageNode && totalStages !== undefined && completedStages !== undefined) {
-    stageNode.textContent = `${completedStages} / ${totalStages} stages`;
+    stageNode.textContent = `${completedStages} / ${totalStages} stages completed`;
   }
 }
 
 function renderStages() {
   el('stageList').innerHTML = STAGES.map((stage) => {
     const status = state.stageStatuses[stage.id] || 'pending';
-    const icon = status === 'completed' ? '✓' : status === 'running' ? '●' : status === 'failed' ? '✗' : status === 'skipped' ? '–' : status === 'cancelled' ? '!' : '○';
+    const icon = status === 'completed' ? '✓' : status === 'running' ? '●' : status === 'failed' ? '✗' : status === 'incomplete' ? '!' : status === 'skipped' ? '–' : status === 'cancelled' ? '!' : '○';
     return `<li class="stage-item ${esc(status)}"><span class="stage-icon" aria-hidden="true">${icon}</span><span>${esc(stage.label)}</span></li>`;
   }).join('');
 }
@@ -720,6 +1159,7 @@ function showReport(report, token = null, role = 'owner') {
   state.report = report;
   state.currentToken = token;
   state.currentRole = role;
+  state.incompleteModules = report.timedOutModules || [];
   state.activeTab = 'overview';
   state.a11yFilter = 'all';
   state.aiFilter = 'all';
@@ -730,6 +1170,17 @@ function showReport(report, token = null, role = 'owner') {
   el('emptyState').hidden = true;
   el('reportSection').hidden = false;
   el('shareBanner').hidden = true;
+
+  const partialBanner = el('partialReportBanner');
+  if (partialBanner) {
+    const isPartial = Boolean(report.isPartial || report.incompleteCategories?.length);
+    partialBanner.hidden = !isPartial;
+    if (isPartial) {
+      el('partialReportDesc').textContent = report.incompleteCategories?.length
+        ? `Incomplete categories (marked N/A): ${report.incompleteCategories.join(', ')}. Completed findings are preserved below.`
+        : 'One or more checks timed out or could not finish. Completed findings are preserved below.';
+    }
+  }
 
   const isOwner = role === 'owner' && Boolean(token);
   el('shareReportBtn').hidden = !isOwner;

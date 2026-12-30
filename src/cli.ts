@@ -24,7 +24,8 @@ program
   .option('--no-wave', 'Skip supplemental accessibility / optional WebAIM WAVE scan')
   .option('--no-screenshots', 'Omit screenshots from viewport audit to reduce JSON size')
   .option('--max-links <number>', 'Maximum unique links to check', '50')
-  .option('--max-duration <ms>', 'Maximum total scan duration in milliseconds', '90000')
+  .option('--max-viewports <number>', 'Maximum adaptive viewport widths for Smart Scan (1-8)', '5')
+  .option('--max-duration <ms>', 'Maximum total scan duration in milliseconds', '180000')
   .option('--wave-key <key>', 'WebAIM WAVE API key (overrides WAVE_API_KEY env)')
   .option('--gemini-key <key>', 'Google Gemini API key (overrides GEMINI_API_KEY env)')
   .option('--timeout <ms>', 'Navigation timeout in milliseconds', '30000')
@@ -56,7 +57,8 @@ program
           skipWave: opts.wave === false,
           includeScreenshots: opts.screenshots !== false,
           maxLinks: parseInt(opts.maxLinks, 10) || 50,
-          maxScanDurationMs: parseInt(opts.maxDuration, 10) || 90000,
+          maxViewports: parseInt(opts.maxViewports, 10) || 5,
+          maxScanDurationMs: parseInt(opts.maxDuration, 10) || 180000,
           waveApiKey: opts.waveKey,
           geminiApiKey: opts.geminiKey,
           timeoutMs: parseInt(opts.timeout, 10) || 30000,

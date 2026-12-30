@@ -1,4 +1,4 @@
-export { runFullAudit } from './orchestrator.js';
+export { runFullAudit, DEFAULT_MAX_SCAN_DURATION_MS, DEFAULT_STAGE_TIMEOUTS } from './orchestrator.js';
 export { renderCsvReport } from './reporters/csv-reporter.js';
 export { renderHtmlReport } from './reporters/html-reporter.js';
 export { renderJsonReport } from './reporters/json-reporter.js';

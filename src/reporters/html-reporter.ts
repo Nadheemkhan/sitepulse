@@ -454,10 +454,11 @@ export function renderHtmlReport(report: AuditReport): string {
           <p style="margin:0 0 14px;color:var(--ink-secondary);">\${esc(ai.executiveSummary)}</p>
           \${ai.topPriorities?.length ? '<ol class="priority-list">' + ai.topPriorities.map((p, i) => '<li class="priority-item"><span class="priority-num tabular">' + (i + 1) + '</span><span>' + esc(p) + '</span></li>').join('') + '</ol>' : ''}
         </div>\` : '';
-      const errorsBlock = REPORT.errors?.length ? \`
+      const errorsBlock = (REPORT.isPartial || REPORT.incompleteCategories?.length || REPORT.errors?.length) ? \`
         <div class="card" style="border-color:#fde68a;background:#fffbeb;">
-          <h3 style="color:#92400e;">Partial Scan Errors (\${REPORT.errors.length})</h3>
-          <ul class="detail-list">\${REPORT.errors.map(e => '<li><strong>' + esc(e.module) + ':</strong> ' + esc(e.message) + '</li>').join('')}</ul>
+          <h3 style="color:#92400e;">\${REPORT.isPartial ? 'Partial Audit Report — Some checks did not finish' : 'Partial Scan Errors (' + (REPORT.errors?.length || 0) + ')'}</h3>
+          \${REPORT.incompleteCategories?.length ? '<p style="margin:0 0 8px;color:#92400e;font-size:13px;"><strong>Incomplete categories (score N/A, not fabricated):</strong> ' + REPORT.incompleteCategories.map(c => esc(c)).join(', ') + '</p>' : ''}
+          \${REPORT.errors?.length ? '<ul class="detail-list">' + REPORT.errors.map(e => '<li><strong>' + esc(e.module) + ':</strong> ' + esc(e.message) + '</li>').join('') + '</ul>' : ''}
         </div>\` : '';
       const ev = REPORT.engineVersions;
       const durations = REPORT.categoryDurationsMs ? Object.entries(REPORT.categoryDurationsMs) : [];

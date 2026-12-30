@@ -11,7 +11,8 @@ import { clampScore } from '../utils/scoring.js';
 
 export const SUPPORTED_VIEWPORT_MODES: readonly ViewportMode[] = ['smart', 'device', 'custom'] as const;
 export const DEFAULT_VIEWPORT_MODE: ViewportMode = 'smart';
-export const DEFAULT_SMART_MAX_VIEWPORTS = 8;
+export const DEFAULT_SMART_MAX_VIEWPORTS = 5;
+export const MAX_SMART_VIEWPORTS = 8;
 export const REPRESENTATIVE_WIDTHS: readonly number[] = [320, 375, 768, 1024, 1440] as const;
 
 export const CUSTOM_WIDTH_MIN = 200;
@@ -61,6 +62,8 @@ export interface DiscoveredBreakpointsResult {
 export interface ViewportsAuditOptions {
   includeScreenshots?: boolean;
   timeoutMs?: number;
+  /** Optional wall-clock deadline (epoch ms) for the responsive stage; returns partial results if reached. */
+  stageDeadlineMs?: number;
   mode?: ViewportMode;
   maxViewports?: number;
   viewportWidth?: number;
@@ -320,6 +323,26 @@ export async function extractBreakpointsFromPage(page: Page): Promise<Discovered
   };
 }
 
+async function waitForBoundedStabilization(page: Page, maxWaitMs = 2500): Promise<void> {
+  try {
+    await page.evaluate(async (budget: number) => {
+      const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      const waitLoad =
+        document.readyState === 'complete'
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              window.addEventListener('load', () => resolve(), { once: true });
+            });
+      const waitFonts =
+        document.fonts && document.fonts.ready ? document.fonts.ready.catch(() => {}) : Promise.resolve();
+      await Promise.race([Promise.all([waitLoad, waitFonts]), delay(budget)]);
+    }, maxWaitMs);
+  } catch {
+    // ignore transient evaluation errors while navigating
+  }
+  await page.waitForTimeout(200).catch(() => {});
+}
+
 async function discoverPageBreakpoints(
   browser: Browser,
   url: string,
@@ -333,9 +356,8 @@ async function discoverPageBreakpoints(
   );
   const page = await context.newPage();
   try {
-    await page.goto(url, { waitUntil: 'networkidle', timeout: timeoutMs }).catch(() =>
-      page.goto(url, { waitUntil: 'load', timeout: timeoutMs })
-    );
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: Math.min(timeoutMs, 15_000) });
+    await waitForBoundedStabilization(page, 2000);
     return await extractBreakpointsFromPage(page);
   } catch (err) {
     return {
@@ -345,7 +367,7 @@ async function discoverPageBreakpoints(
       note: `Could not inspect stylesheets (${err instanceof Error ? err.message : String(err)}); using representative widths only.`,
     };
   } finally {
-    await context.close();
+    await context.close().catch(() => {});
   }
 }
 
@@ -356,7 +378,8 @@ export async function runViewportsAudit(
 ): Promise<ViewportsAuditResult> {
   const mode = validateViewportMode(options.mode);
   const includeScreenshots = options.includeScreenshots !== false;
-  const timeoutMs = options.timeoutMs ?? 30000;
+  const timeoutMs = Math.max(5_000, Math.min(options.timeoutMs ?? 20_000, 30_000));
+  const stageDeadlineMs = options.stageDeadlineMs;
   const maxScreenshotBytes = options.maxScreenshotBytes ?? DEFAULT_MAX_SCREENSHOT_BYTES;
   const maxTotalScreenshotBytes = options.maxTotalScreenshotBytes ?? DEFAULT_MAX_TOTAL_SCREENSHOT_BYTES;
   let totalScreenshotBytes = 0;
@@ -401,37 +424,84 @@ export async function runViewportsAudit(
     breakpointDiscoveryNote = discovery.note;
     specs = buildSmartViewportSpecs(
       discovery.breakpoints,
-      Math.min(options.maxViewports ?? DEFAULT_SMART_MAX_VIEWPORTS, DEFAULT_SMART_MAX_VIEWPORTS)
+      Math.max(1, Math.min(options.maxViewports ?? DEFAULT_SMART_MAX_VIEWPORTS, MAX_SMART_VIEWPORTS))
     );
   }
 
   const viewports: ViewportResult[] = [];
+  const failedViewports: Array<{ label: string; width: number; height: number; reason: string }> = [];
   let hasViewportMeta = false;
   let viewportMetaContent: string | null = null;
+  let stageTimedOut = false;
 
-  for (const spec of specs) {
-    if (options.signal?.aborted) {
-      throw new Error('Responsive & Visual Quality audit cancelled.');
+  // Reuse isolated browser context across viewports sharing the same mobile/touch/DPR/UA profile
+  // to avoid repeated cold page navigations and duplicate asset downloads.
+  let activeProfileKey: string | null = null;
+  let activeContext: Awaited<ReturnType<typeof createIsolatedAuditContext>> | null = null;
+  let activePage: Page | null = null;
+
+  const closeActiveContext = async () => {
+    activeProfileKey = null;
+    activePage = null;
+    if (activeContext) {
+      await activeContext.close().catch(() => {});
+      activeContext = null;
     }
+  };
 
-    const context = await createIsolatedAuditContext(
-      browser,
-      {
-        viewport: { width: spec.width, height: spec.height },
-        deviceScaleFactor: spec.deviceScaleFactor,
-        isMobile: spec.isMobile,
-        hasTouch: spec.hasTouch,
-        userAgent: spec.userAgent,
-      },
-      { allowPrivate: options.allowPrivateUrls ?? false, allowedHosts: options.allowedHosts }
-    );
+  try {
+    for (let idx = 0; idx < specs.length; idx++) {
+      const spec = specs[idx];
+      if (options.signal?.aborted) {
+        throw new Error('Responsive & Visual Quality audit cancelled.');
+      }
 
-    const page = await context.newPage();
-    try {
-      await page.goto(url, { waitUntil: 'networkidle', timeout: timeoutMs }).catch(() =>
-        page.goto(url, { waitUntil: 'load', timeout: timeoutMs })
+      const remainingMs = stageDeadlineMs ? stageDeadlineMs - Date.now() : 60_000;
+      if (stageDeadlineMs && remainingMs < 2500) {
+        stageTimedOut = true;
+        for (let r = idx; r < specs.length; r++) {
+          const rem = specs[r];
+          failedViewports.push({
+            label: rem.label,
+            width: rem.width,
+            height: rem.height,
+            reason: 'Skipped after Responsive & Visual Quality stage timeout budget was reached.',
+          });
+        }
+        break;
+      }
+
+      const perViewportNavTimeout = Math.max(
+        3_000,
+        Math.min(timeoutMs, stageDeadlineMs ? Math.max(3_000, remainingMs - 2_000) : timeoutMs)
       );
-      await page.waitForTimeout(300);
+      const profileKey = `${spec.isMobile}|${spec.hasTouch}|${spec.deviceScaleFactor}|${spec.userAgent || ''}`;
+
+      try {
+        if (activeProfileKey !== profileKey || !activeContext || !activePage || activePage.isClosed()) {
+          await closeActiveContext();
+          activeContext = await createIsolatedAuditContext(
+            browser,
+            {
+              viewport: { width: spec.width, height: spec.height },
+              deviceScaleFactor: spec.deviceScaleFactor,
+              isMobile: spec.isMobile,
+              hasTouch: spec.hasTouch,
+              userAgent: spec.userAgent,
+            },
+            { allowPrivate: options.allowPrivateUrls ?? false, allowedHosts: options.allowedHosts }
+          );
+          activePage = await activeContext.newPage();
+          activeProfileKey = profileKey;
+          await activePage.goto(url, { waitUntil: 'domcontentloaded', timeout: perViewportNavTimeout });
+          await waitForBoundedStabilization(activePage, Math.min(2500, Math.max(500, remainingMs - 2500)));
+        } else {
+          await activePage.setViewportSize({ width: spec.width, height: spec.height });
+          await activePage.evaluate(() => window.dispatchEvent(new Event('resize'))).catch(() => {});
+          await activePage.waitForTimeout(250).catch(() => {});
+        }
+
+        const page = activePage;
 
       const metrics = await page.evaluate((isTouchDevice: boolean) => {
         const vpMeta = document.querySelector('meta[name="viewport"]');
@@ -778,9 +848,11 @@ export async function runViewportsAudit(
       if (includeScreenshots) {
         const captureBoundedJpeg = async (fullPage: boolean, initialQuality: number): Promise<string | undefined> => {
           if (totalScreenshotBytes >= maxTotalScreenshotBytes) return undefined;
+          const shotBudget = stageDeadlineMs ? Math.max(1500, Math.min(8000, stageDeadlineMs - Date.now() - 500)) : 8000;
+          if (stageDeadlineMs && stageDeadlineMs - Date.now() < 1500) return undefined;
           let quality = initialQuality;
           for (let attempt = 0; attempt < 3; attempt++) {
-            const buf = await page.screenshot({ type: 'jpeg', quality, fullPage });
+            const buf = await page.screenshot({ type: 'jpeg', quality, fullPage, timeout: shotBudget });
             if (buf.byteLength <= maxScreenshotBytes || quality <= 35) {
               if (totalScreenshotBytes + buf.byteLength <= maxTotalScreenshotBytes) {
                 totalScreenshotBytes += buf.byteLength;
@@ -795,9 +867,10 @@ export async function runViewportsAudit(
 
         screenshotBase64 = await captureBoundedJpeg(false, 70);
 
-        if (metrics.scrollHeight <= 4200 && specs.length <= 5) {
+        const hasFullPageBudget = !stageDeadlineMs || stageDeadlineMs - Date.now() >= 5000;
+        if (hasFullPageBudget && metrics.scrollHeight <= 4200 && specs.length <= 5 && (spec.width === 375 || spec.width === 1440 || specs.length <= 3)) {
           fullPageScreenshotBase64 = await captureBoundedJpeg(true, 55);
-        } else if (metrics.scrollHeight <= 3200 && specs.length > 5 && (spec.width === 375 || spec.width === 1440)) {
+        } else if (hasFullPageBudget && metrics.scrollHeight <= 3200 && specs.length > 5 && (spec.width === 375 || spec.width === 1440)) {
           fullPageScreenshotBase64 = await captureBoundedJpeg(true, 50);
         }
 
@@ -890,9 +963,22 @@ export async function runViewportsAudit(
         fullPageScreenshotBase64,
         score: clampScore(100 - penalty),
       });
-    } finally {
-      await context.close();
+      } catch (err) {
+        if (options.signal?.aborted) {
+          throw new Error('Responsive & Visual Quality audit cancelled.');
+        }
+        const reason = err instanceof Error ? err.message : String(err);
+        failedViewports.push({
+          label: spec.label,
+          width: spec.width,
+          height: spec.height,
+          reason: reason.slice(0, 220),
+        });
+        await closeActiveContext();
+      }
     }
+  } finally {
+    await closeActiveContext();
   }
 
   const avgScore =
@@ -900,9 +986,16 @@ export async function runViewportsAudit(
       ? clampScore(viewports.reduce((sum, v) => sum + v.score, 0) / viewports.length)
       : null;
 
+  const partialError = stageTimedOut
+    ? `Responsive & Visual Quality reached its stage timeout after completing ${viewports.length}/${specs.length} viewport(s).`
+    : failedViewports.length > 0 && viewports.length === 0
+      ? `All ${failedViewports.length} viewport check(s) failed (${failedViewports[0].reason}).`
+      : undefined;
+
   return {
     mode,
     viewports,
+    failedViewports: failedViewports.length > 0 ? failedViewports : undefined,
     hasViewportMeta,
     viewportMetaContent,
     discoveredBreakpoints,
@@ -910,5 +1003,6 @@ export async function runViewportsAudit(
     stylesheetsInaccessible,
     breakpointDiscoveryNote,
     score: avgScore,
+    error: partialError,
   };
 }
